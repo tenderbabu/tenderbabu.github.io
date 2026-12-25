@@ -3,8 +3,9 @@ window.TBServer = (() => {
   const c = window.TB_CONFIG || {}, DOMAIN = '@tb.uppcl', BUCKET = 'tender-papers';
   const wrong = !/^https:\/\/\S+$/.test(c.url || '') || !c.key ? 'Supabase is not connected yet. Fill in url and key in config.js.' : /^sb_secret_/.test(c.key) ? 'config.js holds a secret key. Remove it, make a new secret key in Supabase, and use the publishable key here.' : '';
   if (wrong) return { wrong };
-  const sb = supabase.createClient(c.url.replace(/\/+$/, ''), c.key), subs = [], ver = {};
+  const sb = supabase.createClient(new URL(c.url).origin, c.key), subs = [], ver = {};
   let rev = 0, last = null, timer = 0, busy = null;
+  const mail = id => { id = id.trim().toLowerCase(); return id.includes('@') ? id : id + DOMAIN; };   // a full email is used as it is
   const say = m => Object.assign(new Error(m), { user: 1 });
   const rpc = async (n, a) => { const { data, error } = await sb.rpc(n, a); if (error) throw error.code === 'P0001' ? say(error.message) : error.code === 'PGRST202' ? say('The database is not set up. Run setup.sql in Supabase.') : error; return data; };
   const snap = l => ({ docs: l.map(d => ({ id: d.id, exists: true, data: () => d })), metadata: { fromCache: false } });
@@ -33,9 +34,9 @@ window.TBServer = (() => {
     me: null, onout: null, db,
     async open() { const { data } = await sb.auth.getSession(); return !!data.session; },
     load: () => pull(true),
-    async login(id, pw) { const { error } = await sb.auth.signInWithPassword({ email: id.trim().toLowerCase() + DOMAIN, password: pw }); if (error) throw say(error.status === 400 ? 'User ID or password is wrong.' : error.status === 429 ? 'Too many tries. Wait a few minutes.' : 'Could not reach the server. Check your connection.'); },
+    async login(id, pw) { const { error } = await sb.auth.signInWithPassword({ email: mail(id), password: pw }); if (error) throw say(error.status === 400 ? 'User ID or password is wrong.' : error.status === 429 ? 'Too many tries. Wait a few minutes.' : 'Could not reach the server. Check your connection.'); },
     async logout() { last = null; await sb.auth.signOut({ scope: 'local' }); },
-    async password(old, pw) { const { error: e } = await sb.auth.signInWithPassword({ email: api.me.login + DOMAIN, password: old }); if (e) throw say('The present password is wrong.'); const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw say(error.message); await rpc('tb_pw_done'); await pull(true); },
+    async password(old, pw) { const { data: s } = await sb.auth.getSession(), { error: e } = await sb.auth.signInWithPassword({ email: s.session?.user?.email || mail(api.me.login), password: old }); if (e) throw say('The present password is wrong.'); const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw say(error.message); await rpc('tb_pw_done'); await pull(true); },
     async admin(b) { const { data, error } = await sb.functions.invoke('tb-admin', { body: b }); if (error) throw say('User IDs cannot be created yet. Check that the tb-admin function is deployed in Supabase.'); if (data.error) throw say(data.error); await pull(true); },
     async upload(f) { const ext = (f.name.match(/\.[a-z0-9]{1,5}$/i) || [''])[0].toLowerCase(), id = crypto.randomUUID() + ext, { error } = await sb.storage.from(BUCKET).upload(id, f, { contentType: f.type || 'application/octet-stream' }); if (error) throw say('The file was not uploaded: ' + error.message); return { id }; },
     async file(id) { const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(id, 120); if (error) throw say('This file cannot be opened from your user ID.'); return data.signedUrl; }

@@ -10,28 +10,23 @@ You need a GitHub account and a Supabase account. Use a **new** Supabase project
 4. In the settings of `tb-admin`, turn **off** the "Verify JWT" option if it is on. The function checks the login itself.
 5. Open **Authentication > Sign In / Providers**. Keep Email on. Turn **off** "Allow new users to sign up".
 6. Open **Authentication > Users > Add user > Create new user**.
-   - Email: `admin@tb.uppcl`
+   - Email: `se.workshop@puvvnl.in`
    - Password: choose a strong one
    - Tick **Auto Confirm User**
-7. In **SQL Editor**, run this line with your own name and designation:
-
-   ```sql
-   select public.tb_first_admin('admin', 'Your Name', 'Your Designation');
-   ```
+7. Open a new query in **SQL Editor**, paste the whole of `supabase/make-admin.sql` and press **Run**.
 
    The answer should be "Administrator is ready".
 
 ## Part 2: GitHub
 
-1. In Supabase, copy the **Project URL** and the **publishable key** (`sb_publishable_...`).
-2. Open `config.js` and paste them between the quotes. Never paste a secret key (`sb_secret_...`) there.
-3. Create a new GitHub repository. Upload everything in this folder, with `index.html` at the top level.
-4. Open **Settings > Pages**. Choose **Deploy from a branch**, branch `main`, folder `/ (root)`, and save.
-5. After a few minutes, open the link GitHub shows.
+1. `config.js` already has your project URL and publishable key. Never put a secret key (`sb_secret_...`) there.
+2. Create a new GitHub repository. Upload everything in this folder, with `index.html` at the top level.
+3. Open **Settings > Pages**. Choose **Deploy from a branch**, branch `main`, folder `/ (root)`, and save.
+4. After a few minutes, open the link GitHub shows.
 
 ## Part 3: First login
 
-1. Log in with user ID `admin` (not the email) and the password from Part 1.
+1. Log in with `se.workshop@puvvnl.in` and the password from Part 1. Everyone else logs in with the short user ID you create for them.
 2. **Users > Add division** for each division.
 3. **Users > Create user ID** for each person. Type a password or press **Make one**, then give both to the user. They must change it at first login.
 4. Log in as the tender cell or the division, then open **Bills > Running tenders > Upload previous list** to add your PDF.
