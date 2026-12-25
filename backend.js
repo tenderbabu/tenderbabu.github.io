@@ -41,6 +41,7 @@ window.TBServer = (() => {
     async password(old, pw) { const { data: s } = await sb.auth.getSession(), { error: e } = await sb.auth.signInWithPassword({ email: s.session?.user?.email || mail(api.me.login), password: old }); if (e) throw say('The present password is wrong.'); const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw say(error.message); await rpc('tb_pw_done'); await pull(true); },
     async admin(b) { const { data, error } = await sb.functions.invoke('tb-admin', { body: b }); if (error) throw say('User IDs cannot be created yet. Check that the tb-admin function is deployed in Supabase.'); if (data.error) throw say(data.error); await pull(true); },
     async bulk(rows, batch) { const o = { added: 0, changed: 0 }; try { for (let i = 0; i < rows.length; i += 200) { const r = await rpc('tb_bills_upload', { p_rows: rows.slice(i, i + 200), p_batch: batch }); o.added += r.added; o.changed += r.changed; } } finally { await pull(true); } return o; },
+    wsSync: p => rpc('tb_ws_sync', { p }),
     async unbulk(batch) { const n = await rpc('tb_bills_undo', { p_batch: batch }); await pull(true); return n; },
     async delbill(id, why) { await rpc('tb_delete_bill', { p_id: id, p_why: why }); await pull(true); },
     // Papers go to the office Google Drive when it is connected. If Drive does not answer, or the file is large, the paper is kept in Supabase so that nothing is lost.
