@@ -36,12 +36,12 @@ const say = m => { $('#toast').textContent = m; clearTimeout(say.t); say.t = set
 async function upload(input) {
   const out = [];
   for (const f of input?.files || []) {
-    if (assets) { const a = await assets.upload(f); out.push({ id: a.id, name: f.name }); }
+    if (assets) { const a = await assets.upload(f); out.push({ id: a.id, name: f.name, size: f.size }); }
     else out.push({ name: f.name });
   }
   return out;
 }
-const files = a => (a || []).map(f => f.id && SV ? `<button type="button" class="lnk" data-act="openfile" data-id="${esc(f.id)}">${esc(f.name)}</button>` : f.id ? `<a href="/_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : `<span>${esc(f.name)}</span>`).join(', ') || '<span class="soft">No file attached</span>';
+const files = a => (a || []).map(f => f.id && SV ? `<button type="button" class="lnk" data-act="openfile" data-id="${esc(f.id)}" data-n="${esc(f.name)}">${esc(f.name)}</button>` : f.id ? `<a href="/_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : `<span>${esc(f.name)}</span>`).join(', ') || '<span class="soft">No file attached</span>';
 
 /* ---------- who may do what ---------- */
 // The administrator can also do all tender cell work. Approval, bills and payment stay with their own desks.
@@ -173,6 +173,7 @@ const PAGES = {
     if (!is('admin')) return empty('Administrator only', 'Switch to the administrator to create user IDs.');
     return `<div class="row sp"><h1>Users and divisions</h1><div class="row">${btn('user', 'Create user ID', 'p')}${btn('div', 'Add division')}</div></div>
     <table class="stack"><thead><tr><th>Name</th><th>User ID</th><th>Works as</th><th>Division</th><th>Status</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr><td><b>${esc(u.name)}</b><br><span class="soft sm">${esc(u.desig)}</span></td><td>${esc(u.login)}</td><td>${L.ROLES[u.role]}</td><td>${u.div ? esc(divName(u.div)) : 'All'}</td><td><span class="tag ${u.active ? 'ok' : 'bad'}">${u.active ? 'Active' : 'Stopped'}</span></td><td>${btn('user', 'Edit', 's', `data-id="${esc(u.id)}"`)}</td></tr>`).join('')}</tbody></table>
+    ${SV ? `<section class="box stack-y"><div class="row sp"><h2>Space used by papers</h2>${btn('space', S.use ? 'Check again' : 'Check space')}</div>${S.use ? `<p><b>${mb(S.use.size)}</b> used by ${pl(S.use.n, 'file')}. The free Supabase plan gives 1 GB.</p><div class="bar" style="height:18px"><i style="width:${Math.min(100, S.use.size / 10737418.24)}%;${S.use.size > 858993459 ? 'background:var(--red)' : ''}"></i></div><p class="soft">${S.use.size < 1073741824 ? `About ${mb(1073741824 - S.use.size)} left.${S.use.n ? ` That is room for about ${Math.floor((1073741824 - S.use.size) / (S.use.size / S.use.n)).toLocaleString('en-IN')} more files of the same average size.` : ''}` : 'The free limit is crossed. Upgrade the plan or remove old papers in Supabase.'}</p>` : '<p class="soft">Agreements, bills and tender papers are kept in your own Supabase project, under Storage, in the private bucket tender-papers.</p>'}</section>` : ''}
     <section class="box stack-y"><h2>${SV ? 'Clear the register' : 'Start your own trial'}</h2><p>${S.tenders.some(isSample) ? 'Remove only the made-up tenders, or clear the whole register for everyone.' : 'This deletes every tender and bill for everyone.'} Users and divisions stay.</p><div class="row">${S.tenders.some(isSample) ? btn('clearsample', 'Remove sample tenders only') : ''}${btn('clear', 'Remove all tenders and bills', 'd')}</div></section>`;
   },
 
@@ -203,8 +204,9 @@ const tList = () => { const q = S.q.toLowerCase(); return mineT().filter(t => (!
 const regList = () => { const q = S.q.toLowerCase(); return mineB().filter(b => { const t = S.tenders.find(x => x.id === b.tid); return t && (!S.fd || is('division') || b.div === S.fd) && (!S.fy || L.fy(b.date) === S.fy) && (!S.fm || b.date.slice(0, 7) === S.fm) && (!S.fb || left(t) === (S.fb === 'y')) && (!S.ff || L.firm(win(t)) === S.ff) && (!S.fw || b.ws === S.fw) && (!S.fp || L.band(pcOf(t)) === S.fp) && (!S.fs || b.status === S.fs) && (!q || [b.no, b.je, b.ws, b.ref, t.title, t.no, t.agr?.no, win(t), t.agr?.sap1, t.agr?.sap2].join(' ').toLowerCase().includes(q)); }); };
 /* ---------- agreement card ---------- */
 const lak = n => Math.abs(n) >= 1e5 ? big(n) : inr(n);
+const mb = n => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const canCopy = t => L.stage(t) === 'run' && (is('tender') || (is('division') && t.old));
-const copies = t => { const f = (t.agr.files || []).filter(x => x.id); return `<section class="cpy"><div class="row sp"><h3>Agreement copy</h3>${canCopy(t) && assets ? btn('addcopy', f.length ? 'Add another copy' : 'Upload copy', 's', `data-id="${esc(t.id)}"`) : ''}</div>${f.length ? f.map(x => `<div class="item"><span>${esc(x.name)}</span><span class="row">${SV ? btn('openfile', 'View', 's', `data-id="${esc(x.id)}"`) : ''}${btn('dlfile', 'Download', 's p', `data-id="${esc(x.id)}" data-n="${esc(x.name)}"`)}</span></div>`).join('') : '<p class="soft">No copy is uploaded for this agreement yet.</p>'}</section>`; };
+const copies = t => { const f = (t.agr.files || []).filter(x => x.id); return `<section class="cpy"><div class="row sp"><h3>Agreement copy</h3>${canCopy(t) && assets ? btn('addcopy', f.length ? 'Add another copy' : 'Upload copy', 's', `data-id="${esc(t.id)}"`) : ''}</div>${f.length ? f.map(x => `<div class="item"><span>${esc(x.name)}${x.size ? ` <span class="soft sm">${mb(x.size)}</span>` : ''}</span><span class="row">${SV ? btn('openfile', 'View', 's', `data-id="${esc(x.id)}" data-n="${esc(x.name)}"`) : ''}${btn('dlfile', 'Download', 's p', `data-id="${esc(x.id)}" data-n="${esc(x.name)}"`)}</span></div>`).join('') : '<p class="soft">No copy is uploaded for this agreement yet.</p>'}</section>`; };
 function cardHTML(t, print) {
   const a = t.agr, v = share(t), bs = mineB().filter(b => b.tid === t.id).sort((x, y) => x.date.localeCompare(y.date)), ok = bs.filter(b => b.status !== 'Returned'), u = ok.reduce((s, b) => s + b.value, 0), paid = ok.filter(b => b.status === 'Paid').reduce((s, b) => s + b.value, 0), pend = u - paid, p = v ? Math.min(100, u / v * 100) : 0, pp = v ? Math.min(100, paid / v * 100) : 0, C = 2 * Math.PI * 52;
   const ring = (pc, col) => pc > 0 ? `<circle cx="70" cy="70" r="52" fill="none" stroke="${col}" stroke-width="20" stroke-dasharray="${(C * pc / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 70 70)"/>` : '';
@@ -481,7 +483,7 @@ async function readDoc(f, tell = () => { }, maxOcr = 12) {
   d.destroy(); return o;
 }
 const stored = async f => new File([await (await fetch(SV ? await SV.file(f.id) : '/_blob/' + encodeURIComponent(f.id))).blob()], f.name);
-const upOne = async f => assets ? { id: (await assets.upload(f)).id, name: f.name } : { name: f.name };
+const upOne = async f => assets ? { id: (await assets.upload(f)).id, name: f.name, size: f.size } : { name: f.name };
 // Reads tender papers and returns fields and conditions together, whichever file they are in.
 async function readTender(list, tell) {
   const pages = []; let unread = 0;
@@ -589,7 +591,7 @@ const FORMS = {
     if (!e) return { title: esc(C.text), note: `${esc(B.name)}. ${need}`, body: `<dl><div><dt>Result</dt><dd>${{ pass: 'Met', fail: 'Not met', clar: 'Clarification' }[r] || 'Not marked'}</dd></div>${m.val != null && C.kind === 'min' ? `<div><dt>Figure submitted</dt><dd>${esc(num(C, m.val))}</dd></div>` : ''}<div><dt>Note</dt><dd>${esc(m.note || 'None')}</dd></div><div><dt>Document</dt><dd>${files(m.files)}</dd></div></dl>` };
     const a = m.v ? null : B.auto?.[c], af = a?.f && [...(B.files || [])].reverse().find(x => x.name === a.f && x.id), pre = m.v || (a?.r === 'found' ? 'pass' : ''), nt = m.note || (a?.f ? `${/^(Valid|Only|Firm|Udyam)/.test(a.n || '') ? a.n.replace(/\. Check.*$/, '') + '. ' : ''}${a.f}, page ${a.p}` : '');
     const rad = (v, l) => `<label><input type="radio" name="mv" id="mv_${v}" value="${v}" ${pre === v ? 'checked' : ''}>${l}</label>`;
-    const sug = a ? `<div class="box"><div class="row sp"><b class="${{ found: 'ok', look: 'wn', none: 'bad' }[a.r]}">${{ found: 'The app found this paper', look: 'The app found something. Please check', none: 'The app did not find this paper' }[a.r]}</b>${af ? btn('openfile', 'View page', 's', `data-id="${esc(af.id)}" data-p="${esc(a.p)}"`) : ''}</div>${a.n ? `<p>${esc(a.n)}</p>` : ''}${a.f ? `<p class="soft sm">${esc(a.f)}, page ${esc(a.p)}: ${esc(a.s || '')}</p>` : ''}</div>` : '';
+    const sug = a ? `<div class="box"><div class="row sp"><b class="${{ found: 'ok', look: 'wn', none: 'bad' }[a.r]}">${{ found: 'The app found this paper', look: 'The app found something. Please check', none: 'The app did not find this paper' }[a.r]}</b>${af ? btn('openfile', 'View page', 's', `data-id="${esc(af.id)}" data-n="${esc(af.name)}" data-p="${esc(a.p)}"`) : ''}</div>${a.n ? `<p>${esc(a.n)}</p>` : ''}${a.f ? `<p class="soft sm">${esc(a.f)}, page ${esc(a.p)}: ${esc(a.s || '')}</p>` : ''}</div>` : '';
     return { title: esc(C.text), note: `<b>${esc(B.name)}.</b> ${need}`, ok: 'Save and next', body: `${sug}${C.kind === 'min' ? F('mval', `Figure submitted (${esc(C.unit)})`, { t: 'number', v: m.val ?? a?.val }) + '<p id="mres"></p><div class="seg">' + `<label><input type="checkbox" id="mclar" ${m.v === 'clar' ? 'checked' : ''}>Ask for clarification</label></div>` : `<div class="seg" role="radiogroup" aria-label="Result">${rad('pass', 'Met')}${rad('fail', 'Not met')}${rad('clar', 'Ask for clarification')}</div>`}${F('mn', 'Reason or note', { t: 'area', v: nt, h: 'Required when not met or when asking for clarification' })}${F('mu', 'Bidder’s document', { t: 'file', many: 1 })}<p>${files(m.files)}</p>`,
       live() { if (C.kind !== 'min') return; const v = V('mval'); $('#mres').innerHTML = v === '' ? '' : Number(v) >= C.min ? '<b class="ok">Meets the condition</b>' : `<b class="bad">Short by ${esc(num(C, C.min - v))}</b>`; },
       async save() {
@@ -762,12 +764,41 @@ const PAPER = {
 };
 const csv = rows => '\ufeff' + rows.map(r => r.map(x => { let s = String(x ?? ''); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }).join(',')).join('\r\n');
 
-const open_blank = () => window.open('', '_blank');
+// Papers open inside the app, in a second box, so nothing typed in the box below is lost.
+const viewer = { z: 1 };
+async function drawPaper() {
+  const box = $('#vb'), me = viewer.run = {}, w = Math.max(280, box.clientWidth - 24) * viewer.z; box.innerHTML = '';
+  if (viewer.img) { const i = new Image(); i.src = viewer.img; i.alt = viewer.n; i.style.width = w + 'px'; box.append(i); return; }
+  const d = viewer.pdf, first = await d.getPage(1), v1 = first.getViewport({ scale: 1 }), slots = []; if (viewer.run !== me) return;
+  for (let i = 1; i <= d.numPages; i++) { const s = document.createElement('div'); s.className = 'pg'; s.style.cssText = `width:${w}px;height:${w * v1.height / v1.width}px`; s.dataset.i = i; box.append(s); slots.push(s); }
+  viewer.io?.disconnect(); viewer.io = new IntersectionObserver(es => es.forEach(async e => {
+    if (!e.isIntersecting || e.target.firstChild) return; const s = e.target, c = document.createElement('canvas'); s.append(c);
+    try { const pg = await d.getPage(+s.dataset.i), b = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: w * Math.min(devicePixelRatio || 1, 2) / b.width }); s.style.height = w * b.height / b.width + 'px'; c.width = v.width; c.height = v.height; await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise; } catch (x) { if (viewer.run === me) console.error(x); }
+  }), { root: box, rootMargin: '600px' }); slots.forEach(s => viewer.io.observe(s));
+  if (viewer.p > 1) slots[viewer.p - 1]?.scrollIntoView();
+}
+async function viewPaper(id, n, p) {
+  const V = $('#vw'), me = viewer.job = {}; Object.assign(viewer, { id, n, p: +p || 1, z: 1, img: null, pdf: null }); $('#vt').textContent = n; $('#vb').innerHTML = '<p role="status">Opening the paper…</p>'; if (!V.open) V.showModal();
+  const no = m => { if (viewer.job === me) $('#vb').innerHTML = `<p>${esc(m)}</p>`; };
+  try {
+    const b = SV ? await SV.blob(id) : await (await fetch('/_blob/' + encodeURIComponent(id))).blob(); if (viewer.job !== me) return;
+    $('#vt').textContent = `${n} (${mb(b.size)})`; const h = new Uint8Array(await b.slice(0, 1024).arrayBuffer()), pdf = String.fromCharCode(...h).includes('%PDF');
+    if (pdf) { const d = await (await pdfjs()).getDocument({ data: new Uint8Array(await b.arrayBuffer()), verbosity: 0 }).promise; if (viewer.job !== me) { d.destroy(); return; } viewer.pdf = d; }
+    else if (/\.(png|jpe?g|webp|gif)$/i.test(n) || /^image\//.test(b.type)) viewer.img = URL.createObjectURL(b);
+    else return no('This kind of file cannot be shown here. Press Download to open it.');
+    await drawPaper();
+  } catch (e) { console.error(e); no(e.user ? e.message : 'The paper could not be opened. Press Download, or check your connection and try again.'); }
+}
+$('#vw').addEventListener('close', () => { if ($('#vw').open) return; viewer.job = viewer.run = null; viewer.io?.disconnect(); if (viewer.img) URL.revokeObjectURL(viewer.img); viewer.pdf?.destroy(); viewer.pdf = viewer.img = null; $('#vb').innerHTML = ''; });
 /* ---------- events ---------- */
 const trail = [location.hash || '#home'];
 let ask = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; });
 const DO = {
   back() { trail.pop(); location.hash = trail.pop() || '#home'; },
+  vshut() { $('#vw').close(); },
+  vz({ k }) { if (!viewer.pdf && !viewer.img) return; viewer.z = Math.min(3, Math.max(.5, viewer.z * (k === 'in' ? 1.35 : 1 / 1.35))); viewer.p = 1; drawPaper(); },
+  vdl() { DO.dlfile({ id: viewer.id, n: viewer.n }); },
+  async space() { say('Checking the space used…'); try { S.use = await SV.usage(); render(); say('Space checked'); } catch (e) { say(e.user ? e.message : 'Space could not be checked. Try again.'); } },
   async refresh() { const b = $('#rf'); b.classList.add('spin'); try { if (SV) await SV.load(); render(); say('Up to date'); } catch (e) { say(e.user ? e.message : 'Could not refresh. Check your connection.'); } b.classList.remove('spin'); },
   async install() { if (!ask) return; const a = ask; ask = null; shut(); a.prompt(); },
   async dlfile({ id, n }) {
@@ -778,7 +809,7 @@ const DO = {
       say('Download started');
     } catch (e) { if (e.code !== 'declined') say(e.user ? e.message : 'The file could not be downloaded. Try again.'); }
   },
-  async openfile({ id, p }) { const w = open_blank(); try { const u = await SV.file(id) + (p ? '#page=' + p : ''); w ? w.location = u : location.href = u; } catch (e) { w?.close(); say(e.user ? e.message : 'The file could not be opened.'); } },
+  openfile({ id, n, p }) { viewPaper(id, n || 'Paper', p); },
   genpw() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(9)); $('#up').value = 'Tb' + [...b].map(x => a[x % a.length]).join('') + (b[0] % 8 + 2); },
   async logout() { shut(); if (SV) { await SV.logout(); location.hash = 'home'; location.reload(); return; } S.me = null; S.out = 1; LS.set('tb-user', ''); render(); scrollTo(0, 0); },
   shut, as({ role }) { const t = TT(route().id), u = S.users.find(x => x.active && x.role === role && (role !== 'division' || t?.divs.includes(x.div))); u ? login(u) : say('No active user for this desk. The administrator can create one.'); },

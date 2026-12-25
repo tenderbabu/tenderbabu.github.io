@@ -40,7 +40,9 @@ window.TBServer = (() => {
     async admin(b) { const { data, error } = await sb.functions.invoke('tb-admin', { body: b }); if (error) throw say('User IDs cannot be created yet. Check that the tb-admin function is deployed in Supabase.'); if (data.error) throw say(data.error); await pull(true); },
     async delbill(id, why) { await rpc('tb_delete_bill', { p_id: id, p_why: why }); await pull(true); },
     async upload(f) { const ext = (f.name.match(/\.[a-z0-9]{1,5}$/i) || [''])[0].toLowerCase(), id = crypto.randomUUID() + ext, { error } = await sb.storage.from(BUCKET).upload(id, f, { contentType: f.type || 'application/octet-stream' }); if (error) throw say('The file was not uploaded: ' + error.message); return { id }; },
-    async file(id) { const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(id, 120); if (error) throw say('This file cannot be opened from your user ID.'); return data.signedUrl; }
+    async blob(id) { const { data, error } = await sb.storage.from(BUCKET).download(id); if (error) throw say('This file cannot be opened. It may be deleted, or not allowed for your user ID.'); return data; },
+    async usage() { let n = 0, size = 0; for (let o = 0; ; o += 1000) { const { data, error } = await sb.storage.from(BUCKET).list('', { limit: 1000, offset: o }); if (error) throw say('Space could not be checked: ' + error.message); for (const f of data) { n++; size += f.metadata?.size || 0; } if (data.length < 1000) return { n, size }; } },
+    async file(id, name) { const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(id, 120, name ? { download: name } : undefined); if (error) throw say('This file cannot be opened from your user ID.'); return data.signedUrl; }
   };
   return api;
 })();

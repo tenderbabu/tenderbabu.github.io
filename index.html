@@ -104,7 +104,7 @@ dialog{border:0;border-radius:14px;padding:0;width:min(680px,calc(100vw - 20px))
 dialog form{display:grid;gap:16px;padding:20px 22px}dialog .acts{position:sticky;bottom:0;background:var(--card);padding:10px 0;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .fs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.fs>.w{grid-column:1/-1}.f>label,.f>b{display:block;font-size:14px;font-weight:700;margin-bottom:3px}.f small{display:block;color:var(--soft);font-size:13.5px}
 .chk{display:flex;gap:10px;align-items:flex-start;padding:5px 0}.seg{display:flex;flex-wrap:wrap;gap:8px}.seg label{display:flex;gap:8px;align-items:center;border:1px solid #cbbba5;background:#fff;border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer}.seg label:has(:checked){border-color:var(--act);box-shadow:inset 0 0 0 1px var(--act);font-weight:700}
-#err,#lerr{color:var(--red);font-weight:700}#err:empty,#lerr:empty{display:none}
+#vw{width:min(1000px,calc(100vw - 16px));height:94vh;max-height:94vh;overflow:hidden}#vw[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}.vh{display:flex;flex-wrap:wrap;gap:8px 14px;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}.vh b{overflow-wrap:anywhere;flex:1 1 200px}#vb{overflow:auto;background:#8d8478;padding:12px}#vb p{background:#fff;padding:16px;border-radius:8px}.pg,#vb img{display:block;background:#fff;margin:0 auto 12px}.pg canvas{display:block;width:100%;height:100%}#err,#lerr{color:var(--red);font-weight:700}#err:empty,#lerr:empty{display:none}
 .paper{background:#fff;color:#111;padding:20px;border:1px solid var(--line);max-height:58vh;overflow:auto;font-size:15px}.paper table{font-size:14px}.paper td,.paper th{border:1px solid #888;padding:5px 7px;color:#111;background:#fff}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:8px;max-width:90vw;width:max-content;z-index:9}#toast:empty{display:none}
 @media(max-width:1180px){.skpi{grid-template-columns:repeat(4,minmax(0,1fr))}}
@@ -140,6 +140,7 @@ dialog form{display:grid;gap:16px;padding:20px 22px}dialog .acts{position:sticky
 </div></div>
 <p id="boot" style="padding:24px">Opening the tender register…</p>
 <dialog id="dlg" aria-labelledby="dt"></dialog>
+<dialog id="vw" class="wide" aria-labelledby="vt"><div class="vh"><b id="vt"></b><span class="row"><button type="button" class="btn s" data-act="vz" data-k="out" aria-label="Smaller">−</button><button type="button" class="btn s" data-act="vz" data-k="in" aria-label="Bigger">+</button><button type="button" class="btn s" data-act="vdl">Download</button><button type="button" class="btn s p" data-act="vshut">Close</button></span></div><div id="vb" tabindex="0"></div></dialog>
 <div id="toast" role="status"></div>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 <script src="supabase.js"></script>
