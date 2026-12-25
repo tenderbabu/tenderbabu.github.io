@@ -1,0 +1,604 @@
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(Number(n || 0)) ? 0 : 2, maximumFractionDigits: 2 });
+const big = n => n >= 1e7 ? '₹' + (n / 1e7).toFixed(2) + ' crore' : n >= 1e5 ? '₹' + (n / 1e5).toFixed(2) + ' lakh' : inr(n);
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const plus = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const dt = s => s ? s.slice(0, 10).split('-').reverse().join('.') : 'Not given';
+const when = s => { const d = new Date(s); return isNaN(d) ? '' : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+const pct = n => (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+const S = { tenders: [], bills: [], users: [], divs: [], cfg: [], me: null, ready: {}, q: '', fs: '', fd: '', bt: 'run' };
+const SV = window.TBServer || null;
+let db = null, assets = null, dl = null, form = null;
+const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { } } };
+
+/* ---------- data ---------- */
+const COLS = { tenders: 'tenders', bills: 'bills', users: 'users', divs: 'divisions', cfg: 'settings' };
+async function put(key, id, fn) {
+  let cur = S[key].find(x => x.id === id);
+  if (db) { const s = await db.doc(`${COLS[key]}/${id}`).get(); if (s.exists) cur = s.data(); }
+  const next = cur ? JSON.parse(JSON.stringify(cur)) : { id };
+  const out = fn(next) || next;
+  if (db) await db.doc(`${COLS[key]}/${id}`).set(out);
+  const i = S[key].findIndex(x => x.id === id);
+  i < 0 ? S[key].push(out) : S[key][i] = out;
+  render();
+}
+const log = (o, what) => { (o.log ||= []).push({ at: new Date().toISOString(), by: `${S.me.name}, ${S.me.desig}`, what }); if (o.log.length > 300) o.log.shift(); };
+const T = (id, what, fn) => put('tenders', id, t => { fn(t); log(t, what); });
+const say = m => { $('#toast').textContent = m; clearTimeout(say.t); say.t = setTimeout(() => $('#toast').textContent = '', 4200); };
+
+async function upload(input) {
+  const out = [];
+  for (const f of input?.files || []) {
+    if (assets) { const a = await assets.upload(f); out.push({ id: a.id, name: f.name }); }
+    else out.push({ name: f.name });
+  }
+  return out;
+}
+const files = a => (a || []).map(f => f.id && SV ? `<button type="button" class="lnk" data-act="openfile" data-id="${esc(f.id)}">${esc(f.name)}</button>` : f.id ? `<a href="/_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : `<span>${esc(f.name)}</span>`).join(', ') || '<span class="soft">No file attached</span>';
+
+/* ---------- who may do what ---------- */
+const is = (...r) => r.includes(S.me?.role);
+const divName = c => S.divs.find(d => d.id === c)?.name || c;
+const mineT = () => S.tenders.filter(t => !is('division') || t.divs.includes(S.me.div)).sort((a, b) => b.published.localeCompare(a.published));
+const mineB = () => S.bills.filter(b => !is('division') || b.div === S.me.div).sort((a, b) => b.date.localeCompare(a.date));
+const stName = t => { const s = L.stage(t); return s === 'cancel' ? 'Cancelled' : L.STAGES.find(x => x[0] === s)[1]; };
+
+function waiting(me = S.me) {
+  const out = [], add = (t, tab, what) => out.push({ t, tab, what });
+  for (const t of S.tenders) {
+    const s = L.stage(t), n = L.bidders(t).length;
+    if (me.role === 'tender') {
+      if (s === 'cond') add(t, 'cond', t.conds?.length ? 'Lock the conditions before bids are opened' : 'Enter the tender conditions');
+      if (s === 'tech' && !t.tech?.sent) add(t, 'tech', !n ? 'Add the bidders' : t.tech?.back ? 'Sent back by committee: ' + t.tech.back : 'Complete technical marking');
+      if (s === 'fin' && !t.fin?.sent) add(t, 'fin', t.fin?.back ? 'Sent back by committee: ' + t.fin.back : 'Enter prices and recommend');
+      if (s === 'award') add(t, 'award', 'Issue the letter of award');
+      if (s === 'agr') add(t, 'agr', t.portal === 'GeM' ? 'Upload the GeM contract' : 'Upload the signed agreement');
+    }
+    if (me.role === 'committee') {
+      if (s === 'tech' && t.tech?.sent) add(t, 'tech', 'Approve technical evaluation');
+      if (s === 'fin' && t.fin?.sent) add(t, 'fin', 'Approve financial recommendation');
+    }
+  }
+  for (const b of S.bills) {
+    const t = S.tenders.find(x => x.id === b.tid); if (!t) continue;
+    if (me.role === 'division' && b.div === me.div && b.status === 'Returned') add(t, 'run', `Bill ${b.no} returned: ${b.back}`);
+    if (me.role === 'accounts' && b.status === 'Submitted') add(t, 'run', `Check bill ${b.no}, ${divName(b.div)}`);
+    if (me.role === 'accounts' && b.status === 'Passed') add(t, 'run', `Enter payment for bill ${b.no}`);
+  }
+  return out;
+}
+function dates() {
+  const out = [], now = today();
+  for (const t of mineT()) {
+    const s = L.stage(t);
+    if (['cond', 'tech'].includes(s) && t.close && t.close >= now) out.push({ t, tab: 'tender', d: t.close, what: 'Bid closing' });
+    if (s === 'run') { if (L.endDate(t.agr)) out.push({ t, tab: 'agr', d: L.endDate(t.agr), what: 'Completion date' }); if (t.agr.pbg?.exp) out.push({ t, tab: 'agr', d: t.agr.pbg.exp, what: 'Performance guarantee expires' }); }
+    if (s === 'agr' && t.award.signBy) out.push({ t, tab: 'award', d: t.award.signBy, what: 'Agreement to be signed by' });
+  }
+  return out.filter(x => L.days(now, x.d) <= 60).sort((a, b) => a.d.localeCompare(b.d));
+}
+
+const COL = { no: 'Tender no.', agr: 'Agreement / GeM contract no.', date: 'Date', amount: 'Agreement amount', di: 'DI amount', firm: 'Firm', vendor: 'Vendor code', sap1: 'PO number', sap2: 'DI number', work: 'Name of work' };
+const colName = k => S.cfg.find(x => x.id === 'cols')?.[k] || COL[k];
+const jes = () => [...new Set([...S.tenders.map(t => t.agr?.je), ...S.bills.map(b => b.je)].filter(Boolean))].sort();
+const period = (a, b) => a || b ? `${a ? dt(a) : '?'} to ${b ? dt(b) : '?'}` : 'Not entered';
+const isSample = t => /SAMPLE/i.test(t.no);
+/* ---------- navigation ---------- */
+const NAV = () => [['home', 'Home'], ['tenders', 'Tenders'], ['bills', 'Bills'], ['reports', 'Reports'], ...(is('admin') ? [['users', 'Users']] : [])];
+const IC = { home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', tenders: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/>', bills: '<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6"/>', reports: '<path d="M4 20V11M10 20V4M16 20v-7M22 20H2"/>', users: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>' };
+const route = () => { const h = location.hash.slice(1); if (h.startsWith('t-')) { const [, id, tab] = h.split('-'); return { page: 'file', id, tab: tab || 'tender' }; } return { page: h || 'home' }; };
+const link = (t, tab) => `#t-${esc(t.id)}-${tab}`;
+
+document.querySelectorAll('[data-face]').forEach(e => e.innerHTML = Babu.badge); $('#art').innerHTML = Babu.scene;
+function story(k) { clearTimeout(story.t); $('#story').className = k; $('#tell').textContent = k === 'bad' ? 'Files everywhere, and the tender is still pending.' : 'Every tender, agreement and bill on one screen.'; document.querySelectorAll('[data-story]').forEach(b => b.setAttribute('aria-pressed', b.dataset.story === k)); }
+document.querySelectorAll('[data-story]').forEach(b => b.addEventListener('click', () => story(b.dataset.story)));
+function lock() {
+  if (!S.me && $('#login').hidden) { story('bad'); story.t = setTimeout(() => story('good'), 4500); }
+  $('#boot').hidden = true; $('#login').hidden = !!S.me; $('#app').hidden = !S.me;
+  if (S.me) return false;
+  if (SV) return true;
+  const o = S.users.filter(u => u.active).map(u => `<option value="${esc(u.id)}">${esc(u.login)} (${esc(u.role === 'division' ? divName(u.div) : L.ROLES[u.role])})</option>`).join('');
+  if (lock.o !== o) { const v = $('#lu').value; $('#lu').innerHTML = lock.o = o; if (v) $('#lu').value = v; }
+  return true;
+}
+function render() {
+  if (lock()) return;
+  const r = route(), n = waiting().length;
+  $('#nav').innerHTML = NAV().map(([k, l]) => `<a href="#${k}" ${r.page === k || (r.page === 'file' && k === 'tenders') ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>${l}${k === 'home' && n ? `<i aria-label="${n} waiting">${n}</i>` : ''}</a>`).join('');
+  const sel = $('#who');
+  if (SV) { $('#mename').innerHTML = `<b>${esc(S.me.name)}</b><br>${esc(S.me.role === 'division' ? divName(S.me.div) : L.ROLES[S.me.role])}`; }
+  else if (document.activeElement !== sel) sel.innerHTML = S.users.filter(u => u.active).map(u => `<option value="${esc(u.id)}" ${u.id === S.me.id ? 'selected' : ''}>${esc(u.name)}, ${esc(u.role === 'division' ? divName(u.div) : L.ROLES[u.role])}</option>`).join('');
+  const keep = document.activeElement?.id, pos = document.activeElement?.selectionStart, sx = $('.rib')?.scrollLeft, gx = $('.gridwrap')?.scrollLeft;
+  $('#main').innerHTML = (PAGES[r.page] || PAGES.home)(r);
+  const rb = $('.rib'), on = rb?.querySelector('[aria-selected=true]');
+  if (on) rb.scrollLeft = Math.max(0, on.offsetLeft - rb.offsetLeft - 60); else if (rb && sx) rb.scrollLeft = sx;
+  if (gx && $('.gridwrap')) $('.gridwrap').scrollLeft = gx;
+  if (keep && ['q', 'fs', 'fd'].includes(keep)) { const e = $('#' + keep); e?.focus(); if (keep === 'q') e?.setSelectionRange(pos, pos); }
+}
+
+const empty = (h, p, b = '') => `<div class="box stack-y"><h2>${h}</h2><p>${p}</p>${b ? `<div class="row">${b}</div>` : ''}</div>`;
+const btn = (act, label, c = '', data = '') => `<button type="button" class="btn ${c}" data-act="${act}" ${data}>${label}</button>`;
+const tItem = (t, tab, right, sub) => `<a class="item" href="${link(t, tab)}"><span><b>${esc(t.title)}</b><br><span class="soft sm">${sub}</span></span><span class="num">${right}</span></a>`;
+
+const PAGES = {
+  home() {
+    const w = waiting(), d = dates(), ts = mineT(), now = today();
+    const h = `<div class="row sp"><h1>${w.length ? `${pl(w.length, 'file')} waiting for you` : 'Nothing is waiting for you'}</h1>${is('tender') ? btn('tender', 'Add tender', 'p') : is('division') ? btn('pickbill', 'Enter bill', 'p') : ''}</div>`;
+    if (!ts.length) return h + empty('No tenders yet', is('tender') ? 'Add the first tender after you float it on GeM or the e-Tender portal.' : 'Tenders will appear here once the tender cell adds them' + (is('division') ? ' for your division.' : '.'), S.tenders.length || SV ? (is('admin') ? '<a class="btn p" href="#users">Add divisions and user IDs</a>' : '') : btn('sample', 'Load sample tenders'));
+    const pipe = `<div class="skpi" aria-label="Tenders by stage">${L.STAGES.map(([k, l], i) => { const x = ts.filter(t => L.stage(t) === k); return `<a class="k${i}" href="#tenders" data-stage="${k}"><b>${l}</b><strong>${x.length}</strong><span>${x.length ? big(x.reduce((s, t) => s + (t.agr?.amount || t.award?.amount || t.estimate), 0)) : 'None'}</span></a>`; }).join('')}</div>`;
+    return h + pipe + `<div class="two"><section class="stack-y"><h2>${is('division') ? 'Your agreements' : 'Do next'}</h2>${is('division') ? agrList(ts) + (w.length ? `<h2>Do next</h2>` : '') : ''}${w.length ? `<div class="list">${w.map(x => tItem(x.t, x.tab, '', `${esc(x.what)}. ${esc(x.t.no)}`)).join('')}</div>` : is('division') ? '' : '<p class="soft">All files are with other desks. Use Tenders to look up any file.</p>'}</section>
+    <section class="stack-y"><h2>Dates to watch</h2>${d.length ? `<div class="list">${d.slice(0, 8).map(x => { const n = L.days(now, x.d); return tItem(x.t, x.tab, `<b class="${n < 0 ? 'bad' : n < 15 ? 'wn' : ''}">${n < 0 ? pl(-n, 'day') + ' over' : n ? 'in ' + pl(n, 'day') : 'today'}</b>`, `${x.what} ${dt(x.d)}`); }).join('')}</div>` : '<p class="soft">Nothing falls due in the next 60 days.</p>'}</section></div>`;
+  },
+
+  tenders() {
+    const q = S.q.toLowerCase(), x = mineT().filter(t => (!S.fs || L.stage(t) === S.fs) && (!S.fd || t.divs.includes(S.fd)) && (!q || [t.title, t.no, t.agr?.no, t.agr?.je, t.agr?.vendor, t.agr?.sap1, t.agr?.sap2, t.portal, ...L.bidders(t).filter(b => !is('division') || b.id === t.award?.bid).map(b => b.name)].join(' ').toLowerCase().includes(q)));
+    return `<div class="row sp"><h1>Tenders</h1>${is('tender') ? btn('tender', 'Add tender', 'p') : ''}</div>
+    <div class="fs" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))"><div class="f"><label for="q">Search</label><input id="q" type="search" value="${esc(S.q)}" placeholder="Number, work, firm"></div><div class="f"><label for="fs">Stage</label><select id="fs"><option value="">All stages</option>${[...L.STAGES, ['cancel', 'Cancelled']].map(([k, l]) => `<option value="${k}" ${S.fs === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>${is('division') ? '' : `<div class="f"><label for="fd">Division</label><select id="fd"><option value="">All divisions</option>${S.divs.map(d => `<option value="${esc(d.id)}" ${S.fd === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>`}</div>
+    ${x.length ? `<table class="stack"><thead><tr><th>Tender</th><th>Portal</th><th>Division</th><th>Stage</th><th class="r">Estimate or contract</th></tr></thead><tbody>${x.map(t => `<tr><td><a href="${link(t, tabFor(t))}"><b>${esc(t.title)}</b></a><br><span class="soft sm">${esc(t.no)}</span></td><td>${esc(t.portal)}</td><td>${t.divs.map(d => esc(divName(d))).join('<br>')}</td><td><span class="tag">${stName(t)}</span></td><td class="r num">${big(t.estimate || t.agr?.amount)}</td></tr>`).join('')}</tbody></table>` : '<p class="soft">No tender matches. Clear the search or choose another stage.</p>'}`;
+  },
+
+  bills() {
+    const run = S.bt === 'run', add = is('tender', 'division');
+    return `<div class="row sp"><h1>Bills</h1><div class="row">${run ? (add ? btn('imp', 'Upload previous list', 'p') + btn('old', 'Add previous tender') : '') + (is('tender', 'admin') ? btn('cols', 'Column names') : '') + (dl ? btn('csv', 'Download', '', 'data-k="r"') : '') : is('division') ? btn('pickbill', 'Enter bill', 'p') : ''}</div></div>
+    <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${run}" data-act="btab" data-k="run">Running tenders</button><button type="button" role="tab" aria-selected="${!run}" data-act="btab" data-k="reg">Bill register</button></div>${run ? runs() : reg()}`;
+  },
+
+  reports() {
+    const ts = mineT(), run = ts.filter(t => t.agr), dv = is('division') ? S.divs.filter(d => d.id === S.me.div) : S.divs;
+    return `<div class="row sp"><h1>Reports</h1><div class="row">${dl ? btn('csv', 'Download tender register', '', 'data-k="t"') + btn('csv', 'Download bill register', '', 'data-k="b"') : ''}</div></div>
+    <section class="stack-y"><h2>Division-wise agreements and billing</h2><table class="stack"><thead><tr><th>Division</th><th class="r">Agreements</th><th class="r">Agreement value</th><th class="r">Billed</th><th class="r">Balance</th></tr></thead><tbody>${dv.map(d => { const a = run.filter(t => d.id in t.agr.alloc), v = a.reduce((s, t) => s + t.agr.alloc[d.id], 0), u = a.reduce((s, t) => s + L.used(S.bills, t.id, d.id), 0); return `<tr><td><b>${esc(d.name)}</b></td><td class="r num">${a.length}</td><td class="r num">${inr(v)}</td><td class="r num">${inr(u)}</td><td class="r num">${inr(v - u)}</td></tr>`; }).join('')}</tbody></table></section>
+    ${is('division') ? '' : `<section class="stack-y"><h2>Bidder history</h2><p class="soft">How each firm has fared across the tenders on this register.</p>${firms()}</section>`}`;
+  },
+
+  users() {
+    if (!is('admin')) return empty('Administrator only', 'Switch to the administrator to create user IDs.');
+    return `<div class="row sp"><h1>Users and divisions</h1><div class="row">${btn('user', 'Create user ID', 'p')}${btn('div', 'Add division')}</div></div>
+    <table class="stack"><thead><tr><th>Name</th><th>User ID</th><th>Works as</th><th>Division</th><th>Status</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr><td><b>${esc(u.name)}</b><br><span class="soft sm">${esc(u.desig)}</span></td><td>${esc(u.login)}</td><td>${L.ROLES[u.role]}</td><td>${u.div ? esc(divName(u.div)) : 'All'}</td><td><span class="tag ${u.active ? 'ok' : 'bad'}">${u.active ? 'Active' : 'Stopped'}</span></td><td>${btn('user', 'Edit', 's', `data-id="${esc(u.id)}"`)}</td></tr>`).join('')}</tbody></table>
+    <section class="box stack-y"><h2>${SV ? 'Clear the register' : 'Start your own trial'}</h2><p>${S.tenders.some(isSample) ? 'Remove only the made-up tenders, or clear the whole register for everyone.' : 'This deletes every tender and bill for everyone.'} Users and divisions stay.</p><div class="row">${S.tenders.some(isSample) ? btn('clearsample', 'Remove sample tenders only') : ''}${btn('clear', 'Remove all tenders and bills', 'd')}</div></section>`;
+  },
+
+  file(r) {
+    const t = S.tenders.find(x => x.id === r.id);
+    if (!t || (is('division') && !t.divs.includes(S.me.div))) return empty('File not available', 'This tender is not on your register.', '<a class="btn" href="#tenders">Back to tenders</a>');
+    const s = L.stage(t), order = ['tender', 'cond', 'tech', 'fin', 'award', 'agr', 'run'], at = s === 'closed' ? 9 : s === 'cancel' ? -1 : order.indexOf(s);
+    const sub = { tender: dt(t.published), cond: pl((t.conds || []).length, 'condition'), tech: at > 2 ? `${L.qualified(t).length} of ${L.bidders(t).length} qualified` : pl(L.bidders(t).length, 'bidder'), fin: at > 3 ? 'Approved' : 'Prices', award: t.award ? dt(t.award.date) : 'Letter', agr: t.agr ? dt(t.agr.date) : t.portal === 'GeM' ? 'GeM contract' : 'Agreement', run: pl(S.bills.filter(b => b.tid === t.id && (!is('division') || b.div === S.me.div)).length, 'bill') };
+    if (t.old) for (const k of ['cond', 'tech', 'fin', 'award']) sub[k] = 'Earlier';
+    const hide = is('division') ? ['cond', 'tech', 'fin', 'award'] : [];
+    const tab = [...order, 'papers', 'log'].includes(r.tab) ? r.tab : 'tender', nm = { tender: 'Tender', cond: 'Conditions', tech: 'Technical', fin: 'Financial', award: 'Award', agr: 'Agreement', run: 'Bills' };
+    return `<div class="row sp"><div><h1 style="font-size:clamp(24px,2.8vw,32px)">${esc(t.title)}</h1><p class="soft">${esc(t.portal)}, ${esc(t.no)}</p></div>${stamp(t)}</div>
+    <div class="rib" role="tablist">${order.map((k, i) => `<a role="tab" href="${link(t, k)}" aria-selected="${tab === k}" class="${i < at ? 'done' : i === at ? 'now' : ''}"><u></u><b>${nm[k]}</b><span>${hide.includes(k) ? 'Not shown' : sub[k]}</span></a>`).join('')}</div>
+    ${hide.includes(tab) ? empty('Evaluation is kept with the tender cell', 'Your division sees the tender, the agreement and its bills. Bidder evaluation is open to the tender cell and committee.') : t.old && ['cond', 'tech', 'fin', 'award', 'papers'].includes(tab) ? empty('Completed before this app', 'This is a previous tender. Its evaluation and award papers are on the old file.') : TABS[tab](t, s)}
+    ${is('division') ? '' : `<div class="row sm"><a href="${link(t, 'papers')}">Evaluation papers and award letter</a><a href="${link(t, 'log')}">File history</a>${is('tender') && !t.agr && s !== 'cancel' ? btn('cancel', 'Cancel tender', 'd s', `data-id="${esc(t.id)}"`) : ''}</div>`}`;
+  }
+};
+const runList = () => { const q = S.q.toLowerCase(); return mineT().filter(t => L.stage(t) === 'run' && (!S.fd || is('division') || t.divs.includes(S.fd)) && (!q || [t.no, t.title, t.agr.no, win(t), t.agr.vendor, t.agr.sap1, t.agr.sap2, t.agr.je].join(' ').toLowerCase().includes(q))).sort((a, b) => a.agr.date.localeCompare(b.agr.date) || (parseInt(a.agr.no) || 0) - (parseInt(b.agr.no) || 0) || a.id.localeCompare(b.id)); };
+const share = t => is('division') ? t.agr.alloc[S.me.div] || 0 : t.agr.amount;
+const doneOf = t => L.used(S.bills, t.id, is('division') ? S.me.div : null);
+const divSel = () => is('division') ? '' : `<div class="f"><label for="fd">Division</label><select id="fd"><option value="">All divisions</option>${S.divs.map(d => `<option value="${esc(d.id)}" ${S.fd === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>`;
+function runs() {
+  const x = runList(), by = {}; for (const t of x) (by[L.fy(t.agr.date)] ||= []).push(t);
+  const sum = f => x.reduce((s, t) => s + f(t), 0), C = k => esc(colName(k));
+  return `<div class="fs"><div class="f"><label for="q">Search</label><input id="q" type="search" value="${esc(S.q)}" placeholder="Tender, GeM contract, firm, JE, code"></div>${divSel()}</div>
+  ${x.length ? `<div class="scroll runs gridwrap"><table class="stack"><thead><tr><th>${C('no')}</th><th>${C('agr')}</th><th>${C('date')}</th><th class="r">${C('amount')}</th><th class="r">${C('di')}</th><th>${C('firm')}</th><th>${C('vendor')}</th><th>${C('sap1')}</th><th>${C('sap2')}</th><th>${C('work')}</th><th>Period of work and JE</th><th class="r">Billed</th><th class="r">Balance</th></tr></thead><tbody>
+  ${Object.keys(by).sort().reverse().map(y => `<tr class="fy"><td colspan="13">${y}</td></tr>` + by[y].map(t => { const a = t.agr, u = doneOf(t); return `<tr><td>${esc(t.no)}</td><td class="ag"><a href="${link(t, 'run')}"><b>${esc(a.no)}</b></a><span class="row" style="margin-top:6px">${is('division') ? btn('bill', 'Enter bill', 's p', `data-tid="${esc(t.id)}"`) : ''}${is('tender', 'division') ? btn('old', 'Edit', 's', `data-id="${esc(t.id)}"`) : ''}</span></td><td class="num">${dt(a.date)}</td><td class="r num"><b>${inr(a.amount)}</b></td><td class="r num">${a.di ? inr(a.di) : '<span class="soft">Not given</span>'}</td><td>${esc(win(t))}</td><td>${esc(a.vendor || '')}</td><td>${esc(a.sap1 || '')}</td><td>${esc(a.sap2 || '')}</td><td class="wk">${esc(t.title)}</td><td class="pd">${a.start || L.endDate(a) ? period(a.start, L.endDate(a)) : '<span class="wn">Period not entered</span>'}<br>${a.je ? `JE: ${esc(a.je)}` : '<span class="wn">JE not entered</span>'}</td><td class="r num">${inr(u)}</td><td class="r num"><b>${inr(share(t) - u)}</b></td></tr>`; }).join('')).join('')}</tbody>
+  <tfoot><tr><td colspan="3">Total, ${pl(x.length, 'agreement')}</td><td class="r num">${inr(sum(t => t.agr.amount))}</td><td class="r num">${inr(sum(t => t.agr.di || 0))}</td><td colspan="6"></td><td class="r num">${inr(sum(doneOf))}</td><td class="r num">${inr(sum(t => share(t) - doneOf(t)))}</td></tr></tfoot></table></div>` : empty('No running tender here', S.q ? 'Nothing matches the search.' : 'Upload your previous list as PDF or Excel, or add one agreement at a time.')}`;
+}
+function reg() {
+  const x = mineB().filter(b => !S.fd || is('division') || b.div === S.fd), sum = s => x.filter(b => s.includes(b.status)).reduce((a, b) => a + b.net, 0);
+  return `<dl class="box"><div><dt>With accounts for checking</dt><dd style="font-size:26px">${big(sum(['Submitted']))}</dd></div><div><dt>Passed, payment due</dt><dd style="font-size:26px">${big(sum(['Passed']))}</dd></div><div><dt>Paid</dt><dd style="font-size:26px">${big(sum(['Paid']))}</dd></div></dl>${x.length ? billTable(x, true) : '<p class="soft">No bills entered yet.</p>'}`;
+}
+const tabFor = t => { const s = L.stage(t); return is('division') ? (t.agr ? 'run' : 'tender') : s === 'closed' ? 'run' : s === 'cancel' ? 'tender' : s; };
+const stamp = t => { const s = L.stage(t); return `<span class="stamp ${s === 'cancel' ? 'bad' : ['run', 'closed'].includes(s) ? 'ok' : ''}" style="${['run', 'closed', 'cancel'].includes(s) ? '' : 'color:#2b44ad'}">${{ cond: t.conds?.length ? 'Conditions open' : 'New tender', tech: t.tech?.sent ? 'With committee' : 'Under evaluation', fin: t.fin?.sent ? 'With committee' : 'Price bid stage', award: 'Approved for award', agr: 'Awarded', run: 'Agreement in force', closed: 'Closed', cancel: 'Cancelled' }[s]}</span>`; };
+const desk = (who, what) => SV ? `<div class="box"><b>With ${L.ROLES[who].toLowerCase()}.</b> ${what}</div>` : `<div class="box row sp"><p><b>With ${L.ROLES[who].toLowerCase()}.</b> ${what}</p>${btn('as', `Continue as ${L.ROLES[who].toLowerCase()}`, 's', `data-role="${who}"`)}</div>`;
+const idd = t => `data-id="${esc(t.id)}"`;
+
+function agrList(ts) {
+  const all = ts.filter(t => L.stage(t) === 'run'), a = all.slice(0, 6);
+  return a.length ? `<div class="list">${a.map(t => { const v = t.agr.alloc[S.me.div] || 0, u = L.used(S.bills, t.id, S.me.div), p = v ? u / v * 100 : 0; return `<a class="item" style="grid-template-columns:minmax(0,1fr)" href="${link(t, 'run')}"><span class="row sp"><b>${esc(t.title)}</b><span class="num">${p.toFixed(0)}% billed</span></span><span class="bar"><i style="width:${p}%"></i></span><span class="soft sm">${big(u)} of ${big(v)}. ${esc(win(t))}</span></a>`; }).join('')}</div>${all.length > 6 ? `<div><a class="btn" href="#bills">All ${all.length} running tenders</a></div>` : ''}` : '<p class="soft">No agreement has been uploaded for your division yet.</p>';
+}
+const win = t => t.bidders?.[t.award?.bid]?.name || '';
+function firms() {
+  const m = {};
+  for (const t of S.tenders) for (const b of L.bidders(t)) { const f = m[b.name.trim().toLowerCase()] ||= { n: b.name, a: 0, o: 0, w: 0, v: 0 }; f.a++; if (t.tech?.final && L.verdict(t, b).state === 'out') f.o++; if (t.award?.bid === b.id) { f.w++; f.v += t.award.amount; } }
+  const x = Object.values(m).sort((a, b) => b.v - a.v || b.a - a.a);
+  return x.length ? `<table class="stack"><thead><tr><th>Firm</th><th class="r">Bids</th><th class="r">Not qualified</th><th class="r">Awards</th><th class="r">Awarded value</th></tr></thead><tbody>${x.map(f => `<tr><td><b>${esc(f.n)}</b></td><td class="r num">${f.a}</td><td class="r num">${f.o}</td><td class="r num">${f.w}</td><td class="r num">${inr(f.v)}</td></tr>`).join('')}</tbody></table>` : '<p class="soft">No bidders entered yet.</p>';
+}
+const STC = { Submitted: 'wn', Returned: 'bad', Passed: '', Paid: 'ok' };
+function billTable(x, all) {
+  return `<table class="stack"><thead><tr><th>Bill</th>${all ? '<th>Work</th>' : ''}<th>Division</th><th>Period and JE</th><th class="r">Work value</th><th class="r">Net payable</th><th>Status</th><th></th></tr></thead><tbody>${x.map(b => { const t = S.tenders.find(y => y.id === b.tid); return `<tr><td><b>${esc(b.no)}</b><br><span class="soft sm">${esc(b.type)}, ${dt(b.date)}</span></td>${all ? `<td>${t ? `<a href="${link(t, 'run')}">${esc(t.title)}</a>` : ''}</td>` : ''}<td>${esc(divName(b.div))}</td><td>${period(b.workFrom, b.workTo)}<br><span class="soft sm">${b.je ? 'JE: ' + esc(b.je) : 'JE not entered'}</span></td><td class="r num">${inr(b.value)}</td><td class="r num"><b>${inr(b.net)}</b></td><td><span class="tag ${STC[b.status]}">${b.status}</span></td><td>${btn('viewbill', 'Open', 's', `data-id="${esc(b.id)}"`)}</td></tr>`; }).join('')}</tbody></table>`;
+}
+
+/* ---------- one tender file ---------- */
+const TABS = {
+  tender: (t, s) => t.old ? `<dl class="box">${[[colName('no'), t.no], [colName('work'), t.title], [colName('firm'), win(t)], ['Division', t.divs.map(divName).join(', ')], ['Added as', 'Previous tender']].map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>` : `<dl class="box">${[['Estimated cost', inr(t.estimate)], ['Category', t.cat], ['Earnest money', inr(t.emd)], ['Tender fee', inr(t.fee)], ['Published', dt(t.published)], ['Bids close', dt(t.close)], ['Technical opening', dt(t.open)], ['Completion period', pl(t.period, 'day')], ['Price quoted as', t.quote === 'pct' ? 'Percentage above or below estimate' : 'Amount'], ['Divisions', t.divs.map(divName).join(', ')]].map(([a, b]) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`).join('')}<div><dt>Tender document</dt><dd>${files(t.files)}</dd></div></dl>
+    ${t.cancel ? `<div class="box"><b class="bad">Cancelled on ${dt(t.cancel.at)}.</b> ${esc(t.cancel.why)}</div>` : ''}
+    ${t.corr?.length ? `<section class="stack-y"><h2>Corrigenda</h2><div class="list">${t.corr.map(c => `<div class="item"><span><b>${esc(c.no)}</b><br><span class="soft sm">${esc(c.what)}</span></span><span>${files(c.files)}</span></div>`).join('')}</div></section>` : ''}
+    ${is('tender') && ['cond', 'tech'].includes(s) ? `<div class="row">${s === 'cond' ? btn('tender', 'Edit details', '', idd(t)) : ''}${btn('corr', 'Add corrigendum', '', idd(t))}${s === 'cond' ? `<a class="btn p" href="${link(t, 'cond')}">Go to conditions</a>` : ''}</div>` : ''}`,
+
+  cond(t, s) {
+    const e = is('tender') && s === 'cond', c = t.conds || [];
+    return `<div class="stack-y"><h2>${t.locked ? 'Conditions locked on ' + when(t.locked) : 'Conditions every bidder must meet'}</h2><p class="soft">${t.locked ? 'The same list is applied to every bidder. A bidder can be excluded only for failing a mandatory condition here.' : 'Enter them exactly as published in the tender. Once locked, they cannot be changed, so no condition can be added after bids are seen.'}</p>
+    ${c.length ? `<table class="stack"><thead><tr><th>Condition</th><th>Clause</th><th>How it is checked</th><th>If not met</th><th></th></tr></thead><tbody>${c.map(x => `<tr><td><b>${esc(x.text)}</b></td><td>${esc(x.clause || 'Not given')}</td><td>${x.kind === 'min' ? `At least ${esc(num(x))}` : 'Valid document submitted'}</td><td>${x.must ? '<b class="bad">Bidder excluded</b>' : 'Noted only'}</td><td>${e ? `<span class="row">${btn('cond', 'Edit', 's', `${idd(t)} data-c="${esc(x.id)}"`)}${btn('delcond', 'Remove', 's d', `${idd(t)} data-c="${esc(x.id)}"`)}</span>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p>No conditions yet. Start from the common list, then match the figures to your tender.</p>'}
+    ${e ? `<div class="row">${btn('lib', 'Add from common list', c.length ? '' : 'p', idd(t))}${btn('cond', 'Write a condition', '', idd(t))}${c.length ? btn('lock', 'Lock conditions', 'p', idd(t)) : ''}</div>` : s === 'cond' ? desk('tender', 'Conditions are being entered.') : ''}</div>`;
+  },
+
+  tech(t, s) {
+    if (!t.locked) return empty('Lock the conditions first', 'Bidders are marked only after the conditions are fixed.', `<a class="btn" href="${link(t, 'cond')}">Open conditions</a>`);
+    const bs = L.bidders(t), e = is('tender') && s === 'tech' && !t.tech?.sent, vs = bs.map(b => L.verdict(t, b)), open = vs.reduce((a, v) => a + v.open, 0);
+    const word = { pass: 'Met', fail: 'Not met', clar: 'Clarification' };
+    let h = `<div class="stack-y"><div class="row sp"><h2>${t.tech?.final ? `${vs.filter(v => v.state === 'in').length} of ${bs.length} bidders qualified` : open ? `${pl(open, 'check')} left` : bs.length ? 'All checks marked' : 'No bidders yet'}</h2>${e ? `<div class="row">${btn('bidder', 'Add bidder', bs.length ? '' : 'p', idd(t))}${btn('bulk', 'Paste bidder list', '', idd(t))}</div>` : ''}</div>`;
+    if (t.tech?.back && !t.tech.sent) h += `<div class="box"><b class="bad">Sent back by committee.</b> ${esc(t.tech.back)}</div>`;
+    if (bs.length) h += `${e ? '<p class="soft">Open a box to mark it, note the reason and attach the bidder’s document.</p>' : ''}<div class="scroll gridwrap"><table class="grid"><thead><tr><th class="name">Condition</th>${bs.map(b => `<th class="b">${esc(b.name)}<br><button type="button" class="btn s" data-act="${e ? 'bidder' : 'seebidder'}" ${idd(t)} data-b="${esc(b.id)}">Details</button></th>`).join('')}</tr></thead><tbody>
+      ${t.conds.map(c => `<tr><td class="name"><b>${esc(c.text)}</b><br><span class="soft sm">${c.kind === 'min' ? 'At least ' + esc(num(c)) : 'Document'}${c.must ? '' : ', noted only'}</span></td>${bs.map(b => { const r = L.mark(c, b), m = b.marks?.[c.id]; return `<td class="c"><button type="button" class="cell ${r || ''}" data-act="mark" ${idd(t)} data-b="${esc(b.id)}" data-c="${esc(c.id)}" aria-label="${esc(b.name)}, ${esc(c.text)}: ${word[r] || 'not marked'}">${word[r] || (e ? 'Mark' : 'Not marked')}${m && c.kind === 'min' && m.val !== '' && m.val != null ? `<small>${esc(num(c, m.val))}</small>` : ''}${m?.note ? `<small>${esc(m.note)}</small>` : ''}</button></td>`; }).join('')}</tr>`).join('')}
+      <tr><td class="name"><b>Result</b></td>${vs.map(v => `<td><b class="${v.state === 'in' ? 'ok' : v.state === 'out' ? 'bad' : ''}">${{ in: 'Qualified', out: 'Not qualified', open: `${v.open} left` }[v.state]}</b></td>`).join('')}</tr></tbody></table></div>`;
+    const out = bs.filter((b, i) => vs[i].state === 'out');
+    if (out.length) h += `<h3>Grounds for exclusion</h3><div class="list">${out.map(b => `<div class="item" style="grid-template-columns:1fr"><b>${esc(b.name)}</b>${L.verdict(t, b).fails.map(c => `<span>${esc(ground(c, b))}</span>`).join('')}</div>`).join('')}</div>`;
+    if (e && bs.length) h += `<div class="row">${btn('sendtech', 'Send to committee', 'p', idd(t) + (open ? ' disabled' : ''))}${open ? '<span class="soft">Mark every box first. Clarifications must be settled.</span>' : ''}</div>`;
+    if (s === 'tech' && t.tech?.sent) h += is('committee') ? `<div class="row">${btn('oktech', 'Approve technical result', 'p', idd(t))}${btn('backtech', 'Send back', '', idd(t))}</div>` : desk('committee', 'Marking is complete and waiting for approval.');
+    if (s === 'tech' && !t.tech?.sent && !e) h += desk('tender', 'Marking is in progress.');
+    if (t.tech?.final) h += `<p class="soft">Approved by ${esc(t.tech.by)} on ${when(t.tech.final)}.</p>${is('committee') && s === 'fin' && !bs.some(b => b.price != null) ? `<div>${btn('reopen', 'Reopen technical evaluation', 'd s', idd(t))}</div>` : ''}`;
+    return h + '</div>';
+  },
+
+  fin(t, s) {
+    if (!t.tech?.final) return empty('Price bids stay closed', 'Prices can be entered only after the committee approves the technical result.', `<a class="btn" href="${link(t, 'tech')}">Open technical evaluation</a>`);
+    const q = L.qualified(t), r = L.ranking(t), e = is('tender') && s === 'fin' && !t.fin?.sent, max = Math.max(t.estimate, ...r.map(x => x.amt)) * 1.02 || 1;
+    if (!q.length) return empty('No bidder qualified', 'Cancel this tender with the reason and float it again.');
+    let h = `<div class="stack-y"><h2>${r.length === q.length ? (r[0].tie ? 'Two or more bidders tie at L1' : `${esc(r[0].b.name)} is L1 at ${big(r[0].amt)}`) : 'Enter the opened prices'}</h2>`;
+    if (t.fin?.back && !t.fin.sent) h += `<div class="box"><b class="bad">Sent back by committee.</b> ${esc(t.fin.back)}</div>`;
+    if (r.length) h += `<div>${r.map(x => `<div class="price"><b class="${x.rank === 1 ? 'bad' : ''}">L${x.rank}</b><span>${esc(x.b.name)}</span><span class="bar"><i style="width:${x.amt / max * 100}%"></i><em style="left:${t.estimate / max * 100}%"></em></span><span class="r num"><b>${inr(x.amt)}</b><br><span class="soft sm">${pct(x.diff)} on estimate</span></span></div>`).join('')}<p class="soft sm" style="padding-top:8px">Dark line: estimated cost ${inr(t.estimate)}</p></div>`;
+    const f = flags(t, r, q); if (f.length && r.length === q.length) h += `<div class="box"><b>Check before recommending</b><ul style="margin:6px 0 0;padding-left:20px">${f.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+    if (t.fin?.rec) h += `<div class="box"><b>Recommended: ${esc(t.bidders[t.fin.rec].name)} at ${inr(t.fin.amount)}.</b> ${esc(t.fin.note || '')}</div>`;
+    if (e) h += `<div class="row">${btn('prices', r.length ? 'Change prices' : 'Enter prices', r.length === q.length ? '' : 'p', idd(t))}${r.length === q.length ? btn('rec', 'Recommend and send to committee', 'p', idd(t)) : ''}</div>`;
+    if (s === 'fin' && t.fin?.sent) h += is('committee') ? `<div class="row">${btn('okfin', 'Approve recommendation', 'p', idd(t))}${btn('backfin', 'Send back', '', idd(t))}</div>` : desk('committee', 'Recommendation is waiting for approval.');
+    if (s === 'fin' && !t.fin?.sent && !e) h += desk('tender', 'Prices are being entered.');
+    if (t.fin?.final) h += `<p class="soft">Approved by ${esc(t.fin.by)} on ${when(t.fin.final)}.</p>`;
+    return h + '</div>';
+  },
+
+  award(t, s) {
+    if (!t.fin?.final) return empty('Not ready for award', 'The committee has to approve the financial recommendation first.', `<a class="btn" href="${link(t, 'fin')}">Open financial evaluation</a>`);
+    if (!t.award) return empty(`Approved: ${esc(t.bidders[t.fin.rec].name)}`, `Contract price ${inr(t.fin.amount)}. Issue the letter of award to continue.`, is('tender') ? btn('award', 'Issue letter of award', 'p', idd(t)) : '') + (is('tender') ? '' : desk('tender', 'Letter of award is to be issued.'));
+    const a = t.award, lose = L.bidders(t).filter(b => b.id !== a.bid && b.emd === 'Paid');
+    return `<div class="stack-y"><h2>Awarded to ${esc(win(t))}</h2><dl class="box">${[['Contract price', inr(a.amount)], ['Letter number', a.no], ['Letter date', dt(a.date)], ['Sign agreement by', dt(a.signBy)], ['Performance guarantee', `${a.pbgPct}% = ${inr(Math.round(a.amount * a.pbgPct / 100))}`]].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}<div><dt>Signed letter</dt><dd>${files(a.files)}</dd></div></dl>
+    ${lose.length ? `<h3>Return earnest money to other bidders</h3><div class="list">${lose.map(b => `<div class="item"><span><b>${esc(b.name)}</b><br><span class="soft sm">${inr(t.emd)}${b.emdRef ? ', ' + esc(b.emdRef) : ''}</span></span>${b.emdBack ? `<span class="tag ok">Returned ${dt(b.emdBack)}</span>` : is('tender') ? btn('emd', 'Mark returned', 's', `${idd(t)} data-b="${esc(b.id)}"`) : '<span class="tag wn">Pending</span>'}</div>`).join('')}</div>` : ''}
+    <div class="row"><a class="btn" href="${link(t, 'papers')}">Open award letter draft</a>${s === 'agr' ? `<a class="btn p" href="${link(t, 'agr')}">Go to agreement</a>` : ''}</div></div>`;
+  },
+
+  agr(t, s) {
+    const g = t.portal === 'GeM' ? 'GeM contract' : 'agreement';
+    if (!t.award) return empty('No agreement yet', 'It is uploaded after the award. This page will then show its value, dates and guarantee.');
+    if (!t.agr) return empty(`Upload the ${g}`, `Awarded to ${esc(win(t))} for ${inr(t.award.amount)}. Once uploaded, ${t.divs.map(d => esc(divName(d))).join(' and ')} can enter bills.`, is('tender') ? btn('agr', `Upload ${g}`, 'p', idd(t)) : '') + (is('tender', 'division') ? '' : desk('tender', `The ${g} is to be uploaded.`));
+    const a = t.agr, end = L.endDate(a), left = end ? L.days(today(), end) : null, ex = a.pbg?.exp ? L.days(today(), a.pbg.exp) : null, dv = Object.keys(a.alloc).filter(d => !is('division') || d === S.me.div);
+    return `<div class="stack-y"><h2>${esc(win(t))}, ${big(a.amount)}</h2><dl class="box">${[[t.portal === 'GeM' ? 'GeM contract number' : 'Agreement number', a.no], ['Date', dt(a.date)], ['Value', `${inr(a.amount)} ${a.incl ? 'including' : 'plus'} ${a.gst}% GST`], ['JE', a.je || 'Not entered'], [colName('di'), a.di ? inr(a.di) : 'Not given'], [colName('vendor'), a.vendor || 'Not given'], [colName('sap1'), a.sap1 || 'Not given'], [colName('sap2'), a.sap2 || 'Not given'], ['Start', dt(a.start)], ['Completion', dt(end) + (a.ext?.length ? ' (extended)' : '')], ['Guarantee', a.pbg?.no ? `${a.pbg.no}, ${inr(a.pbg.amt)}` : 'Not entered'], ['Guarantee expires', dt(a.pbg?.exp)], ['Late work deduction', a.ldRate ? `${a.ldRate}% a week, up to ${a.ldMax}%` : 'Not entered'], ['Defect liability', a.dlp ? pl(a.dlp, 'month') : 'Not entered']].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}<div><dt>Signed copy</dt><dd>${files(a.files)}</dd></div></dl>
+    ${s === 'run' ? `<p><b class="${left == null ? 'wn' : left < 0 ? 'bad' : ''}">${left == null ? 'Period of work is not entered.' : left < 0 ? `Completion date passed ${pl(-left, 'day')} ago.` : `${pl(left, 'day')} left to complete.`}</b> ${ex != null && ex < 60 ? `<b class="wn">Guarantee ${ex < 0 ? 'has expired' : `expires in ${pl(ex, 'day')}`}.</b>` : ''}</p>` : ''}
+    <h3>Division share and billing</h3><div class="list">${dv.map(d => { const u = L.used(S.bills, t.id, d), p = a.alloc[d] ? u / a.alloc[d] * 100 : 0; return `<div class="item" style="grid-template-columns:1fr"><span class="row sp"><b>${esc(divName(d))}</b><span class="num">${inr(u)} of ${inr(a.alloc[d])}</span></span><span class="bar"><i style="width:${p}%"></i></span></div>`; }).join('')}</div>
+    ${a.ext?.length ? `<h3>Extensions</h3><div class="list">${a.ext.map(x => `<div class="item"><span><b>${esc(x.ref)}</b><br><span class="soft sm">${esc(x.why)}</span></span><span>to ${dt(x.end)}</span></div>`).join('')}</div>` : ''}
+    <div class="row">${is('tender') && s === 'run' ? (t.old ? '' : btn('ext', 'Extend date or guarantee', '', idd(t))) + btn('close', 'Close file', '', idd(t)) : ''}${is('tender', 'division') && s === 'run' ? btn('old', 'Edit period, JE and codes', '', idd(t)) : ''}<a class="btn" href="${link(t, 'run')}">Open bills</a></div></div>`;
+  },
+
+  run(t, s) {
+    if (!t.agr) return empty('Bills start after the agreement', 'As soon as the tender cell uploads it, the division can enter bills here.');
+    const x = mineB().filter(b => b.tid === t.id), v = is('division') ? t.agr.alloc[S.me.div] || 0 : t.agr.amount, u = L.used(S.bills, t.id, is('division') ? S.me.div : null);
+    return `<div class="stack-y"><div class="row sp"><h2>${big(v - u)} left to bill</h2>${is('division') && s === 'run' ? btn('bill', 'Enter bill', 'p', `data-tid="${esc(t.id)}"`) : ''}</div><div class="bar" style="height:22px"><i style="width:${v ? u / v * 100 : 0}%"></i></div><p class="soft">${inr(u)} billed of ${inr(v)}. ${esc(win(t))}, ${esc(t.agr.no)}</p>
+    ${x.length ? billTable(x) : '<p>No bills entered yet.</p>'}${!is('division') && s === 'run' && !x.length ? desk('division', 'The division enters bills against this agreement.') : ''}</div>`;
+  },
+
+  papers: t => `<div class="stack-y"><h2>Papers prepared from this file</h2><p class="soft">Drafts for you to check, sign and place on the official file.</p><div class="list">${[['techp', 'Technical evaluation statement', t.locked && L.bidders(t).length], ['finp', 'Comparative statement of prices', t.fin?.rec || (t.tech?.final && L.ranking(t).length)], ['loap', 'Letter of award', t.award]].map(([k, n, ok]) => `<div class="item"><b>${n}</b>${ok ? btn('paper', 'Open', 's', `${idd(t)} data-k="${k}"`) : '<span class="soft">Not ready yet</span>'}</div>`).join('')}</div></div>`,
+  log: t => `<div class="stack-y"><h2>File history</h2><div class="list">${[...(t.log || [])].reverse().map(l => `<div class="item"><span><b>${esc(l.what)}</b><br><span class="soft sm">${esc(l.by)}</span></span><span class="num sm">${when(l.at)}</span></div>`).join('')}</div></div>`,
+};
+const num = (c, v = c.min) => c.unit === '₹' ? inr(v) : `${Number(v).toLocaleString('en-IN')} ${c.unit || ''}`.trim();
+const ground = (c, b) => { const m = b.marks[c.id]; return `${c.text}${c.clause ? ` (${c.clause})` : ''}: ${c.kind === 'min' ? `has ${num(c, m.val)}, needs ${num(c)}` : 'not met'}${m.note ? '. ' + m.note : ''}`; };
+function flags(t, r, q) {
+  const f = []; if (!r.length) return f;
+  if (q.length === 1) f.push('Only one bidder qualified. Record why the price is reasonable.');
+  if (r[0].tie) f.push('L1 price is tied. Follow the tie-break rule in the tender.');
+  if (r[0].amt > t.estimate) f.push(`L1 is ${pct(r[0].diff)} above the estimate. Justification is needed.`);
+  if (r[0].diff < -15) f.push(`L1 is ${Math.abs(r[0].diff).toFixed(1)}% below the estimate. Check that the rate is workable.`);
+  return f;
+}
+
+/* ---------- forms ---------- */
+const F = (id, label, o = {}) => {
+  const v = o.v ?? '', a = `id="${id}" ${o.req ? 'required' : ''}`, h = o.h ? `<small>${o.h}</small>` : '';
+  const c = o.opts ? `<select ${a}>${o.opts.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>` : o.t === 'area' ? `<textarea ${a} rows="${o.rows || 3}">${esc(v)}</textarea>` : o.t === 'file' ? `<input ${a} type="file" ${o.many ? 'multiple' : ''} accept="${id === 'i_file' ? '.pdf,.xlsx,.xls,.csv' : '.pdf,image/*,.csv,.txt'}">` : `<input ${a} type="${o.t || 'text'}" ${o.t === 'number' ? `step="any" inputmode="decimal" ${o.neg ? '' : 'min="0"'}` : ''} value="${esc(v)}" ${o.list ? `list="${id}l" autocomplete="off"` : ''}>${o.list ? `<datalist id="${id}l">${o.list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
+  return `<div class="f ${o.w ? 'w' : ''}"><label for="${id}">${label}</label>${c}${h}</div>`;
+};
+const V = id => { const e = $('#' + id); return e ? e.type === 'checkbox' ? e.checked : e.value.trim() : ''; };
+const N = id => Number(V(id)) || 0;
+const bad = m => { throw Object.assign(new Error(m), { user: 1 }); };
+const TT = id => S.tenders.find(t => t.id === id);
+
+function open(name, a = {}, vals) {
+  const f = FORMS[name](a); if (!f) return;
+  form = { name, a, f };
+  $('#dlg').innerHTML = `<form novalidate><h2 id="dt">${f.title}</h2>${f.note ? `<p class="soft">${f.note}</p>` : ''}${f.body || ''}<div id="err" role="alert"></div><div class="acts">${f.extra || ''}<button type="button" class="btn" data-act="${f.must ? 'logout' : 'shut'}">${f.must ? 'Logout' : f.ok ? 'Cancel' : 'Close'}</button>${f.ok ? `<button class="btn ${f.danger ? 'd' : 'p'}" id="go">${f.ok}</button>` : ''}</div></form>`;
+  if (vals) for (const [k, v] of vals) { const e = document.getElementById(k); if (e && e.type !== 'file') typeof v === 'boolean' ? e.checked = v : e.value = v; }
+  if (!$('#dlg').open) $('#dlg').showModal();
+  f.live?.();
+}
+const shut = () => { form = null; if ($('#dlg').open) $('#dlg').close(); };
+$('#dlg').addEventListener('close', () => { if (!$('#dlg').open) form = null; });
+$('#dlg').addEventListener('cancel', e => { if (form?.f.must) e.preventDefault(); });
+$('#dlg').addEventListener('input', () => form?.f.live?.());
+$('#dlg').addEventListener('submit', async e => {
+  e.preventDefault(); const cur = form; if (!cur?.f.save) return;
+  const go = $('#go'), miss = [...e.target.querySelectorAll('[required]')].find(x => !x.value.trim());
+  if (miss) { $('#err').textContent = `Fill in: ${miss.labels[0].textContent}`; miss.focus(); return; }
+  const neg = [...e.target.querySelectorAll('input[min="0"]')].find(x => Number(x.value) < 0 || x.validity.badInput);
+  if (neg) { $('#err').textContent = `Enter a valid number: ${neg.labels[0].textContent}`; neg.focus(); return; }
+  go.disabled = true; $('#err').textContent = '';
+  try { const r = await cur.f.save(); if (form === cur && !r?.next) shut(); if (r?.next) { if (form === cur) open(...r.next); } else if (r?.say) say(r.say); if (r?.go) location.hash = r.go; }
+  catch (x) { if (!x.user) console.error(x); const m = x.user || x.code === 'unsupported_type' ? x.message : x.code === 'invalid_argument' ? 'Not saved. You may have view-only access. Ask the owner to make you a contributor.' : 'Not saved. Check your connection and try again.'; if (form === cur) { $('#err').textContent = m; go.disabled = false; } else say(m); }
+});
+const oldId = r => 'r' + L.key(r.agr);
+const putOld = (id, r, dv, g, up, what) => T(id, what, t => {
+  Object.assign(t, { old: true, portal: /GEMC/i.test(r.agr) ? 'GeM' : 'e-Tender', no: r.no, title: r.work, cat: t.cat || 'Services', estimate: 0, emd: 0, fee: 0, published: r.date, divs: [dv], quote: 'amt', conds: [], bidders: { b1: { id: 'b1', n: 1, name: r.firm, emd: '', marks: {} } }, award: { bid: 'b1', amount: r.amount } });
+  t.agr = { ...(t.agr || {}), ...g, no: r.agr, date: r.date, amount: r.amount, di: r.di, vendor: r.vendor, sap1: r.sap1, sap2: r.sap2, je: r.je, start: r.start, end: r.end, alloc: { [dv]: r.amount }, files: [...(t.agr?.files || []), ...up] }; delete t.agr.ext;
+});
+const libs = {}, lib = (n, u) => libs[n] ||= new Promise((ok, no) => { const e = document.createElement('script'); e.src = u; e.onload = () => ok(window[n]); e.onerror = () => { delete libs[n]; no(Object.assign(new Error('The file reader could not load. Check your connection, or paste the rows.'), { user: 1 })); }; document.head.append(e); });
+async function readList(f) {
+  const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/';
+  if (/\.pdf$/i.test(f.name)) {
+    const P = await lib('pdfjsLib', CDN + 'pdf.js/3.11.174/pdf.min.js'); P.GlobalWorkerOptions.workerSrc = CDN + 'pdf.js/3.11.174/pdf.worker.min.js';
+    let d, t = ''; try { d = await P.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; } catch { bad('This PDF cannot be opened. It may be locked or damaged.'); }
+    for (let i = 1; i <= d.numPages; i++) t += ' ' + (await (await d.getPage(i)).getTextContent()).items.map(x => x.str + (x.hasEOL ? ' ' : '')).join('');
+    return L.parseText(t);
+  }
+  const X = await lib('XLSX', CDN + 'xlsx/0.18.5/xlsx.full.min.js');
+  let w; try { w = X.read(await f.arrayBuffer(), { cellDates: true, raw: /\.(csv|txt)$/i.test(f.name) }); } catch { bad('This file cannot be opened. Save it as Excel or CSV and try again.'); }
+  return w.SheetNames.flatMap(n => L.parseRows(X.utils.sheet_to_json(w.Sheets[n], { header: 1, defval: '' })));
+}
+const reason = (title, note, ok, fn, danger) => ({ title, note, ok, danger, body: F('why', 'Reason', { t: 'area', req: 1 }), save: () => fn(V('why')) });
+const confirmF = (title, note, ok, fn, danger) => ({ title, note, ok, danger, save: fn });
+
+const LIB = t => [
+  ['Earnest money deposited, or valid exemption', 'doc'], ['Tender fee paid, or valid exemption', 'doc'], ['GST registration certificate', 'doc'], ['PAN card', 'doc'],
+  ['EPF and ESI registration', 'doc'], ['Valid electrical contractor licence', 'doc'], ['Affidavit: not blacklisted or debarred', 'doc'], ['Signed acceptance of tender conditions', 'doc'],
+  ['Average annual turnover, last 3 years', 'min', '₹', Math.round(t.estimate * .3)], ['Largest similar work completed in last 7 years', 'min', '₹', Math.round(t.estimate * .8)], ['Experience in similar work', 'min', 'years', 3],
+  ['Bank solvency certificate', 'min', '₹', Math.round(t.estimate * .4)], ['Manufacturer authorisation', 'doc'], ['Type test reports as per specification', 'doc']];
+
+const FORMS = {
+  tender({ id }) {
+    const t = id ? TT(id) : {};
+    return { title: id ? 'Edit tender' : 'Add tender', ok: 'Save tender', note: 'Copy the details from the tender you floated.',
+      body: `<div class="fs">${F('tp', 'Portal', { v: t.portal, opts: [['GeM', 'GeM'], ['e-Tender', 'UP e-Tender']] })}${F('tn', 'Tender or bid number', { v: t.no, req: 1 })}${F('tt', 'Name of work or item', { v: t.title, req: 1, w: 1 })}${F('tc', 'Category', { v: t.cat, opts: [['Works', 'Works'], ['Goods', 'Goods'], ['Services', 'Services']] })}${F('te', 'Estimated cost (₹)', { t: 'number', v: t.estimate, req: 1 })}${F('tm', 'Earnest money (₹)', { t: 'number', v: t.emd })}${F('tf', 'Tender fee (₹)', { t: 'number', v: t.fee })}${F('td', 'Published on', { t: 'date', v: t.published || today(), req: 1 })}${F('tl', 'Bids close on', { t: 'date', v: t.close, req: 1 })}${F('to', 'Technical opening on', { t: 'date', v: t.open, req: 1 })}${F('tr', 'Completion period (days)', { t: 'number', v: t.period, req: 1 })}${F('tq', 'Price is quoted as', { v: t.quote, w: 1, opts: [['amt', 'Amount in rupees'], ['pct', 'Percentage above or below estimate']] })}
+        <div class="f w"><b>Divisions this tender is for</b><small>They see it on their own login.</small>${S.divs.map(d => `<label class="chk"><input type="checkbox" id="dv_${esc(d.id)}" ${t.divs?.includes(d.id) ? 'checked' : ''}>${esc(d.name)}</label>`).join('')}</div>${F('tu', 'Tender documents', { t: 'file', many: 1, w: 1, h: 'PDF or image, up to 32 MB each' })}</div>`,
+      async save() {
+        const divs = S.divs.filter(d => V('dv_' + d.id)).map(d => d.id);
+        if (!divs.length) bad('Choose at least one division.'); if (N('te') <= 0) bad('Estimated cost must be more than zero.');
+        if (V('tl') < V('td')) bad('Closing date is before the published date.'); if (V('to') < V('tl')) bad('Technical opening is before bids close.');
+        if (S.tenders.some(x => x.id !== id && x.no.toLowerCase() === V('tn').toLowerCase())) bad('This tender number is already on the register.');
+        const d = { portal: V('tp'), no: V('tn'), title: V('tt'), cat: V('tc'), estimate: N('te'), emd: N('tm'), fee: N('tf'), published: V('td'), close: V('tl'), open: V('to'), period: N('tr'), quote: V('tq'), divs }, up = await upload($('#tu')), k = id || uid('t');
+        await T(k, id ? 'Tender details edited' : 'Tender added to register', x => { if (x.locked) bad('Conditions are locked. Use a corrigendum.'); Object.assign(x, d); x.files = [...(x.files || []), ...up]; });
+        return { say: 'Tender saved', go: `t-${k}-${id ? 'tender' : 'cond'}` };
+      } };
+  },
+  corr: ({ id }) => ({ title: 'Add corrigendum', ok: 'Save corrigendum', body: `<div class="fs">${F('cn', 'Corrigendum number', { req: 1 })}${F('cl', 'Bids now close on', { t: 'date', v: TT(id).close, req: 1 })}${F('co', 'Technical opening on', { t: 'date', v: TT(id).open, req: 1 })}${F('cw', 'What changed', { t: 'area', req: 1, w: 1 })}${F('cu', 'Corrigendum file', { t: 'file', w: 1 })}</div>`,
+    async save() { if (V('co') < V('cl')) bad('Technical opening is before bids close.'); const up = await upload($('#cu')), c = { no: V('cn'), what: V('cw'), files: up, at: today() }, cl = V('cl'), co = V('co'); await T(id, `Corrigendum ${c.no}`, t => { (t.corr ||= []).push(c); t.close = cl; t.open = co; }); return { say: 'Corrigendum saved' }; } }),
+  lib({ id }) {
+    const t = TT(id), has = new Set((t.conds || []).map(c => c.text)), x = LIB(t).filter(c => !has.has(c[0]));
+    return { title: 'Add from common list', note: 'Figures are starting points worked out from your estimate. Edit each one to match your published tender.', ok: 'Add selected', body: `<div>${x.map((c, i) => `<label class="chk"><input type="checkbox" id="lb${i}" ${i < 8 && !has.size ? 'checked' : ''}><span>${esc(c[0])}${c[1] === 'min' ? `<br><small class="soft">At least ${esc(num({ unit: c[2], min: c[3] }))}</small>` : ''}</span></label>`).join('') || '<p>All common conditions are already added.</p>'}</div>`,
+      async save() { const add = x.filter((c, i) => V('lb' + i)).map(c => ({ id: uid('c'), text: c[0], kind: c[1], unit: c[2] || '', min: c[3] || 0, must: true, clause: '' })); if (!add.length) bad('Select at least one condition.'); await T(id, `${pl(add.length, 'condition')} added`, t => { if (t.locked) bad('Conditions are locked.'); t.conds = [...(t.conds || []), ...add]; }); return { say: 'Conditions added' }; } };
+  },
+  cond({ id, c }) {
+    const x = c ? TT(id).conds.find(y => y.id === c) : { must: true };
+    return { title: c ? 'Edit condition' : 'Write a condition', ok: 'Save condition', body: `<div class="fs">${F('kt', 'Condition, as published', { v: x.text, req: 1, w: 1 })}${F('kl', 'Clause number', { v: x.clause })}${F('kk', 'How it is checked', { v: x.kind, opts: [['doc', 'Valid document submitted'], ['min', 'Minimum figure']] })}<div class="w fs" id="kmin">${F('km', 'Minimum figure', { t: 'number', v: x.min || '' })}${F('ku', 'Unit', { v: x.unit || '₹', h: '₹, years, works' })}</div>${F('kx', 'If a bidder does not meet it', { v: x.must ? 'y' : 'n', w: 1, opts: [['y', 'Exclude the bidder'], ['n', 'Note it only']] })}</div>`,
+      live() { $('#kmin').style.display = V('kk') === 'min' ? '' : 'none'; },
+      async save() { const o = { id: c || uid('c'), text: V('kt'), clause: V('kl'), kind: V('kk'), min: V('kk') === 'min' ? N('km') : 0, unit: V('kk') === 'min' ? V('ku') : '', must: V('kx') === 'y' }; if (o.kind === 'min' && o.min <= 0) bad('Enter the minimum figure.'); await T(id, `Condition ${c ? 'edited' : 'added'}: ${o.text}`, t => { if (t.locked) bad('Conditions are locked.'); t.conds ||= []; const i = t.conds.findIndex(y => y.id === c); i < 0 ? t.conds.push(o) : t.conds[i] = o; }); return { say: 'Condition saved' }; } };
+  },
+  delcond: ({ id, c }) => confirmF('Remove this condition?', esc(TT(id).conds.find(x => x.id === c).text), 'Remove condition', async () => { await T(id, 'Condition removed', t => { if (t.locked) bad('Conditions are locked.'); t.conds = t.conds.filter(x => x.id !== c); }); }, 1),
+  lock: ({ id }) => confirmF('Lock conditions?', `${pl(TT(id).conds.length, 'condition')} will apply equally to every bidder. They cannot be changed after this.`, 'Lock conditions', async () => { await T(id, 'Conditions locked', t => { t.locked = new Date().toISOString(); }); return { say: 'Conditions locked', go: `t-${id}-tech` }; }),
+  bidder({ id, b }) {
+    const x = b ? TT(id).bidders[b] : {};
+    return { title: b ? 'Bidder details' : 'Add bidder', ok: 'Save bidder', extra: b ? `<button type="button" class="btn d" data-act="delbidder" data-id="${esc(id)}" data-b="${esc(b)}">Remove</button>` : '', body: `<div class="fs">${F('bn', 'Firm name', { v: x.name, req: 1, w: 1 })}${F('bg', 'GST number', { v: x.gst })}${F('bp', 'Contact', { v: x.ph })}${F('be', 'Earnest money', { v: x.emd, opts: [['Paid', 'Paid'], ['Exempt', 'Exempted'], ['Not paid', 'Not paid']] })}${F('br', 'Payment or exemption reference', { v: x.emdRef })}${F('bu', 'Bid documents', { t: 'file', many: 1, w: 1 })}</div><p>${files(x.files)}</p>`,
+      async save() { const o = { name: V('bn'), gst: V('bg'), ph: V('bp'), emd: V('be'), emdRef: V('br') }; if (L.bidders(TT(id)).some(y => y.id !== b && y.name.toLowerCase() === o.name.toLowerCase())) bad('This firm is already added.'); const up = await upload($('#bu')), k = b || uid('b'); await T(id, `Bidder ${b ? 'edited' : 'added'}: ${o.name}`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); t.bidders ||= {}; const y = t.bidders[k] ||= { id: k, n: Date.now(), marks: {} }; Object.assign(y, o); y.files = [...(y.files || []), ...up]; }); return { say: 'Bidder saved' }; } };
+  },
+  delbidder: ({ id, b }) => reason('Remove this bidder?', 'Use this only for a firm entered by mistake. To exclude a real bidder, mark the condition it does not meet.', 'Remove bidder', async w => { await T(id, `Bidder removed (${TT(id).bidders[b].name}): ${w}`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); delete t.bidders[b]; }); }, 1),
+  seebidder({ id, b }) { const x = TT(id).bidders[b]; return { title: esc(x.name), body: `<dl>${[['GST number', x.gst || 'Not given'], ['Contact', x.ph || 'Not given'], ['Earnest money', x.emd], ['Reference', x.emdRef || 'Not given']].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p>${files(x.files)}</p>` }; },
+  bulk: ({ id }) => ({ title: 'Paste bidder list', note: 'One firm on each line. Copy the list from the portal’s bid opening summary.', ok: 'Add bidders', body: F('bl', 'Firm names', { t: 'area', rows: 7, req: 1 }), async save() { const has = new Set(L.bidders(TT(id)).map(b => b.name.toLowerCase())), x = [...new Set(V('bl').split('\n').map(s => s.trim()).filter(Boolean))].filter(s => !has.has(s.toLowerCase())); if (!x.length) bad('These firms are already added.'); await T(id, `${pl(x.length, 'bidder')} added`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); t.bidders ||= {}; x.forEach((n, i) => { const k = uid('b') + i; t.bidders[k] = { id: k, n: Date.now() + i, name: n, emd: 'Paid', marks: {}, files: [] }; }); }); return { say: `${pl(x.length, 'bidder')} added` }; } }),
+  mark({ id, b, c }) {
+    const t = TT(id), B = t.bidders[b], C = t.conds.find(x => x.id === c), m = B.marks?.[c] || {}, e = is('tender') && L.stage(t) === 'tech' && !t.tech?.sent, r = L.mark(C, B);
+    const need = `${C.clause ? `Clause ${esc(C.clause)}. ` : ''}${C.kind === 'min' ? `Needs at least ${esc(num(C))}.` : 'Needs a valid document.'} ${C.must ? 'If not met, the bidder is excluded.' : 'Noted only.'}`;
+    if (!e) return { title: esc(C.text), note: `${esc(B.name)}. ${need}`, body: `<dl><div><dt>Result</dt><dd>${{ pass: 'Met', fail: 'Not met', clar: 'Clarification' }[r] || 'Not marked'}</dd></div>${m.val != null && C.kind === 'min' ? `<div><dt>Figure submitted</dt><dd>${esc(num(C, m.val))}</dd></div>` : ''}<div><dt>Note</dt><dd>${esc(m.note || 'None')}</dd></div><div><dt>Document</dt><dd>${files(m.files)}</dd></div></dl>` };
+    const rad = (v, l) => `<label><input type="radio" name="mv" id="mv_${v}" value="${v}" ${m.v === v ? 'checked' : ''}>${l}</label>`;
+    return { title: esc(C.text), note: `<b>${esc(B.name)}.</b> ${need}`, ok: 'Save and next', body: `${C.kind === 'min' ? F('mval', `Figure submitted (${esc(C.unit)})`, { t: 'number', v: m.val }) + '<p id="mres"></p><div class="seg">' + `<label><input type="checkbox" id="mclar" ${m.v === 'clar' ? 'checked' : ''}>Ask for clarification</label></div>` : `<div class="seg" role="radiogroup" aria-label="Result">${rad('pass', 'Met')}${rad('fail', 'Not met')}${rad('clar', 'Ask for clarification')}</div>`}${F('mn', 'Reason or note', { t: 'area', v: m.note, h: 'Required when not met or when asking for clarification' })}${F('mu', 'Bidder’s document', { t: 'file', many: 1 })}<p>${files(m.files)}</p>`,
+      live() { if (C.kind !== 'min') return; const v = V('mval'); $('#mres').innerHTML = v === '' ? '' : Number(v) >= C.min ? '<b class="ok">Meets the condition</b>' : `<b class="bad">Short by ${esc(num(C, C.min - v))}</b>`; },
+      async save() {
+        let v, val = null;
+        if (C.kind === 'min') { val = V('mval') === '' ? null : N('mval'); v = V('mclar') ? 'clar' : val == null ? bad('Enter the figure submitted.') : val >= C.min ? 'pass' : 'fail'; } else v = $('[name=mv]:checked')?.value || bad('Choose a result.');
+        const note = V('mn'); if (v !== 'pass' && !note) bad(v === 'fail' ? 'Write why it is not met.' : 'Write what clarification is needed.');
+        const up = await upload($('#mu'));
+        await T(id, `${B.name}, ${C.text}: ${{ pass: 'met', fail: 'not met', clar: 'clarification asked' }[v]}`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); const M = t.bidders[b].marks ||= {}; M[c] = { v, val, note, files: [...(M[c]?.files || []), ...up] }; });
+        const t2 = TT(id), order = [t2.bidders[b], ...L.bidders(t2).filter(x => x.id !== b)];
+        for (const y of order) { const n = t2.conds.find(k => !y.marks?.[k.id]); if (n) return { next: ['mark', { id, b: y.id, c: n.id }] }; }
+        return { say: 'Saved. All boxes are marked.' };
+      } };
+  },
+  sendtech: ({ id }) => confirmF('Send to committee?', `${L.qualified(TT(id)).length} of ${L.bidders(TT(id)).length} bidders qualify on your marking. You cannot edit it while the committee has it.`, 'Send to committee', async () => { await T(id, 'Technical evaluation sent to committee', t => { if (L.bidders(t).some(b => L.verdict(t, b).open)) bad('Some boxes are not marked.'); t.tech = { sent: new Date().toISOString() }; }); return { say: 'Sent to committee' }; }),
+  oktech: ({ id }) => confirmF('Approve technical result?', `${L.qualified(TT(id)).map(b => esc(b.name)).join(', ') || 'No bidder'} will go to price opening.`, 'Approve result', async () => { await T(id, 'Technical evaluation approved', t => { t.tech = { ...t.tech, final: new Date().toISOString(), by: S.me.name }; }); return { say: 'Technical result approved', go: `t-${id}-fin` }; }),
+  backtech: ({ id }) => reason('Send back technical evaluation', '', 'Send back', async w => { await T(id, 'Technical evaluation sent back: ' + w, t => { t.tech = { back: w }; }); return { say: 'Sent back to tender cell' }; }),
+  reopen: ({ id }) => reason('Reopen technical evaluation', 'Possible only until a price is entered.', 'Reopen', async w => { await T(id, 'Technical evaluation reopened: ' + w, t => { if (L.bidders(t).some(b => b.price != null)) bad('A price has already been entered.'); t.tech = { back: w }; }); }, 1),
+  prices({ id }) {
+    const t = TT(id), q = L.qualified(t), p = t.quote === 'pct';
+    return { title: 'Enter opened prices', ok: 'Save prices', note: p ? 'Percentage on the estimate. Use minus for below, such as -4.5.' : 'Total price in rupees, on the same GST basis for every bidder.', body: `<div class="fs">${q.map((b, i) => F('pr' + i, esc(b.name) + (p ? ' (%)' : ' (₹)'), { t: 'number', neg: p, v: b.price })).join('')}</div>`,
+      async save() { const v = q.map((b, i) => V('pr' + i)); if (v.some(x => x === '')) bad('Enter the price of every qualified bidder.'); if (v.some(x => p ? Number(x) <= -100 : Number(x) <= 0)) bad('A price is not valid.'); await T(id, 'Prices entered', t => { if (t.fin?.sent) bad('Already with the committee.'); q.forEach((b, i) => t.bidders[b.id].price = Number(v[i])); if (t.fin) delete t.fin.rec; }); return { say: 'Prices saved and ranked' }; } };
+  },
+  rec({ id }) {
+    const t = TT(id), r = L.ranking(t), f = flags(t, r, L.qualified(t));
+    return { title: 'Recommend for award', ok: 'Send to committee', note: f.map(esc).join(' '), body: `<div class="fs">${F('rb', 'Bidder', { opts: r.map(x => [x.b.id, `L${x.rank} ${x.b.name}`]), v: r[0].b.id })}${F('ra', 'Contract price (₹)', { t: 'number', v: r[0].amt, h: 'Lower it only if negotiated with L1' })}${F('rn', 'Justification', { t: 'area', w: 1, h: f.length ? 'Required because of the points above' : 'Required if the bidder is not L1 or the price is negotiated' })}</div>`,
+      live() { const k = V('rb'); if (k !== form.k) { if (form.k) $('#ra').value = r.find(x => x.b.id === k).amt; form.k = k; } },
+      async save() { const x = r.find(y => y.b.id === V('rb')), a = N('ra'), n = V('rn'); if (a <= 0 || a > x.amt) bad('Contract price cannot be more than the quoted price.'); if ((f.length || x.rank > 1 || a !== x.amt) && !n) bad('Write the justification.'); await T(id, `Recommended ${x.b.name} at ${inr(a)}`, t => { t.fin = { rec: x.b.id, amount: a, note: n, sent: new Date().toISOString() }; }); return { say: 'Sent to committee' }; } };
+  },
+  okfin: ({ id }) => confirmF('Approve recommendation?', `${esc(TT(id).bidders[TT(id).fin.rec].name)} at ${inr(TT(id).fin.amount)}.`, 'Approve recommendation', async () => { await T(id, 'Financial recommendation approved', t => { t.fin.final = new Date().toISOString(); t.fin.by = S.me.name; }); return { say: 'Recommendation approved' }; }),
+  backfin: ({ id }) => reason('Send back recommendation', '', 'Send back', async w => { await T(id, 'Recommendation sent back: ' + w, t => { t.fin = { back: w }; }); return { say: 'Sent back to tender cell' }; }),
+  award({ id }) {
+    const t = TT(id); return { title: 'Issue letter of award', ok: 'Save award', note: `${esc(t.bidders[t.fin.rec].name)}, ${inr(t.fin.amount)}`, body: `<div class="fs">${F('an', 'Letter number', { req: 1 })}${F('ad', 'Letter date', { t: 'date', v: today(), req: 1 })}${F('ap', 'Performance guarantee (%)', { t: 'number', v: 5, h: 'As per your tender' })}${F('as', 'Sign agreement by', { t: 'date', v: plus(15), req: 1 })}${F('au', 'Signed letter', { t: 'file', w: 1, h: 'You can print the draft from this file’s papers after saving' })}</div>`,
+      async save() { if (V('as') < V('ad')) bad('Signing date is before the letter date.'); const up = await upload($('#au')), a = { no: V('an'), date: V('ad'), pbgPct: N('ap'), signBy: V('as'), files: up }; await T(id, `Letter of award ${a.no} issued`, t => { t.award = { ...a, bid: t.fin.rec, amount: t.fin.amount }; }); return { say: 'Award saved' }; } };
+  },
+  emd: ({ id, b }) => ({ title: 'Mark earnest money returned', note: esc(TT(id).bidders[b].name), ok: 'Save', body: F('ed', 'Returned on', { t: 'date', v: today(), req: 1 }), async save() { const d = V('ed'); await T(id, `Earnest money returned to ${TT(id).bidders[b].name}`, t => { t.bidders[b].emdBack = d; }); } }),
+  agr({ id }) {
+    const t = TT(id), a = t.award, gem = t.portal === 'GeM';
+    return { title: gem ? 'Upload GeM contract' : 'Upload agreement', ok: 'Save and open to division', note: `${esc(win(t))}, contract price ${inr(a.amount)}`, body: `<div class="fs">${F('gn', gem ? 'GeM contract number' : 'Agreement number', { req: 1 })}${F('gd', 'Date', { t: 'date', v: today(), req: 1 })}${F('gs', 'Work starts', { t: 'date', v: today(), req: 1 })}${F('ge', 'Complete by', { t: 'date', v: plus(t.period), req: 1 })}${F('gg', 'GST rate (%)', { t: 'number', v: 18 })}${F('gi', 'Contract price is', { v: gem ? 'y' : 'n', opts: [['y', 'Including GST'], ['n', 'Without GST']] })}${F('gb', 'Performance guarantee number', {})}${F('ga', 'Guarantee amount (₹)', { t: 'number', v: Math.round(a.amount * a.pbgPct / 100) })}${F('gx', 'Guarantee expires on', { t: 'date' })}${F('gl', 'Defect liability (months)', { t: 'number', v: 12 })}${F('gr', 'Late work deduction (% a week)', { t: 'number', v: .5 })}${F('gm', 'Maximum deduction (%)', { t: 'number', v: 10 })}
+      <div class="w f"><b>Share of each division (₹)</b><small>Total must equal ${inr(a.amount)}. Each division can bill only up to its share.</small></div>${t.divs.map((d, i) => F('al' + i, esc(divName(d)), { t: 'number', v: t.divs.length === 1 ? a.amount : '' })).join('')}${F('gu', gem ? 'GeM contract PDF' : 'Signed agreement', { t: 'file', many: 1, w: 1 })}</div>`,
+      async save() { const al = {}; t.divs.forEach((d, i) => al[d] = N('al' + i)); const sum = Object.values(al).reduce((x, y) => x + y, 0); if (Math.abs(sum - a.amount) > .5) bad(`Division shares add up to ${inr(sum)}. They must equal ${inr(a.amount)}.`); if (V('ge') < V('gs')) bad('Completion is before the start date.');
+        const o = { no: V('gn'), date: V('gd'), amount: a.amount, start: V('gs'), end: V('ge'), gst: N('gg'), incl: V('gi') === 'y', pbg: { no: V('gb'), amt: N('ga'), exp: V('gx') }, dlp: N('gl'), ldRate: N('gr'), ldMax: N('gm'), alloc: al }; o.files = await upload($('#gu')); await T(id, `${gem ? 'GeM contract' : 'Agreement'} ${o.no} uploaded`, t => { t.agr = o; }); return { say: 'Saved. The division can now enter bills.' }; } };
+  },
+  ext({ id }) { const a = TT(id).agr; return { title: 'Extend date or guarantee', ok: 'Save extension', body: `<div class="fs">${F('xe', 'Complete by', { t: 'date', v: L.endDate(a), req: 1 })}${F('xg', 'Guarantee expires on', { t: 'date', v: a.pbg?.exp })}${F('xr', 'Order number', { req: 1, w: 1 })}${F('xw', 'Reason', { t: 'area', req: 1, w: 1 })}</div>`, async save() { const e = V('xe'), g = V('xg'), x = { end: e, ref: V('xr'), why: V('xw') }; if (e < a.start) bad('Completion is before the start date.'); await T(id, `Extension ${x.ref}`, t => { (t.agr.ext ||= []).push(x); t.agr.pbg = { ...t.agr.pbg, exp: g }; }); return { say: 'Extension saved' }; } }; },
+  close: ({ id }) => reason('Close this file', `${S.bills.some(b => b.tid === id && b.status !== 'Paid') ? '<b class="bad">Some bills are not paid yet.</b> ' : ''}No more bills can be entered after this. Note the release of the performance guarantee.`, 'Close file', async w => { await T(id, 'File closed: ' + w, t => { t.closed = today(); }); return { say: 'File closed' }; }),
+  cancel: ({ id }) => reason('Cancel this tender?', 'The file stays on the register, marked cancelled.', 'Cancel tender', async w => { await T(id, 'Tender cancelled: ' + w, t => { t.cancel = { at: today(), why: w }; }); return { say: 'Tender cancelled' }; }, 1),
+  pickbill() { const x = mineT().filter(t => L.stage(t) === 'run'); return x.length ? { title: 'Enter bill', body: `<p>Choose the agreement.</p><div class="list">${x.map(t => `<div class="item"><span><b>${esc(t.title)}</b><br><span class="soft sm">${esc(t.agr.no)}</span></span>${btn('bill', 'Choose', 's', `data-tid="${esc(t.id)}"`)}</div>`).join('')}</div>` } : { title: 'No agreement to bill', note: 'You can enter bills once the tender cell uploads an agreement for your division.' }; },
+  bill({ tid, id }) {
+    const b = id ? S.bills.find(x => x.id === id) : {}, t = TT(tid || b.tid), a = t.agr, dv = S.me.div, left = a.alloc[dv] - L.used(S.bills, t.id, dv, id), R = b.rates || { tds: 2, gtds: 2, cess: t.cat === 'Works' ? 1 : 0, sd: 0 };
+    const val = () => ({ value: N('ev'), tds: N('r1'), gtds: N('r2'), cess: N('r3'), sd: N('r4'), ld: N('ld'), other: N('ot') }), A = () => ({ ...a, gst: N('eg') });
+    return { title: id ? 'Correct bill' : 'Enter bill', ok: 'Submit to accounts', note: `${esc(win(t))}, ${esc(a.no)}. ${inr(left)} left to bill, ${a.incl ? 'including' : 'without'} GST.`, body: `<dl class="box"><div><dt>Period of agreement</dt><dd>${period(a.start, L.endDate(a))}</dd></div><div><dt>${esc(colName('sap1'))}</dt><dd>${esc(a.sap1 || 'Not given')}</dd></div><div><dt>${esc(colName('sap2'))}</dt><dd>${esc(a.sap2 || 'Not given')}</dd></div><div><dt>${esc(colName('di'))}</dt><dd>${a.di ? inr(a.di) : 'Not given'}</dd></div></dl><div class="fs">${F('en', 'Bill number', { v: b.no, req: 1 })}${F('ed2', 'Bill date', { t: 'date', v: b.date || today(), req: 1 })}${F('et', 'Bill type', { v: b.type, opts: [['Running bill', 'Running bill'], ['Final bill', 'Final bill']] })}${F('ev', `Work value ${a.incl ? 'including' : 'without'} GST (₹)`, { t: 'number', v: b.value, req: 1 })}${F('ef', 'Period of work, from', { t: 'date', v: b.workFrom || a.start, req: 1 })}${F('ew', 'Period of work, to', { t: 'date', v: b.workTo || today(), req: 1 })}${F('ej', 'JE name', { v: b.je || a.je, req: 1, list: jes() })}${F('em', 'CRAC or measurement book no.', { v: b.ref, req: 1 })}${F('eg', 'GST rate (%)', { t: 'number', v: b.gstRate ?? a.gst })}
+      <div class="w f"><b>Deductions</b><small>Rates are starting values. Confirm each with your accounts office.</small></div>${F('r1', 'Income tax TDS (%)', { t: 'number', v: R.tds })}${F('r2', 'GST TDS (%)', { t: 'number', v: R.gtds })}${F('r3', 'Labour cess (%)', { t: 'number', v: R.cess })}${F('r4', 'Security deposit (%)', { t: 'number', v: R.sd })}${F('ld', 'Late work deduction (₹)', { t: 'number', v: b.ded?.ld || 0, h: '<span id="ldh"></span>' })}${F('ot', 'Other recovery (₹)', { t: 'number', v: b.ded?.other || 0 })}${F('eu', 'Bill and supporting papers', { t: 'file', many: 1, w: 1 })}</div><div class="box" id="calc"></div>`,
+      live() { const v = val(), c = L.bill(A(), v), l = L.ld(a, v.value, V('ew')); $('#ldh').textContent = l.late ? `${pl(l.late, 'day')} late: ${l.pct}% = ${inr(l.amt)}` : L.endDate(a) ? 'Within the completion date' : 'Completion date is not entered'; $('#calc').innerHTML = `<div class="row sp"><span>Value before GST</span><b class="num">${inr(c.base)}</b></div><div class="row sp"><span>GST</span><b class="num">${inr(c.gst)}</b></div><div class="row sp"><span>Deductions</span><b class="num">−${inr(c.deds)}</b></div><div class="row sp" style="font-size:22px"><b>Net payable</b><b class="num">${inr(c.net)}</b></div>${v.value > left ? `<b class="bad">Over the balance by ${inr(v.value - left)}</b>` : ''}`; },
+      async save() { const v = val(), c = L.bill(A(), v), no = V('en'), l = L.ld(a, v.value, V('ew')); if (v.value <= 0) bad('Work value must be more than zero.'); if (v.value > left) bad(`Only ${inr(left)} is left to bill for your division.`); if (c.net < 0) bad('Deductions are more than the bill.'); if (S.bills.some(x => x.id !== id && x.tid === t.id && x.no.toLowerCase() === no.toLowerCase())) bad('This bill number is already entered for this agreement.');
+        if (V('ew') < V('ef')) bad('Period of work ends before it starts.');
+        const tot = a.di && Object.keys(a.alloc).length === 1 ? L.used(S.bills, t.id, dv, id) + v.value : 0;
+        if (tot > a.di + .5 && !cfm(`Total billing becomes ${inr(tot)}, more than the ${colName('di')} of ${inr(a.di)}. Press Submit again to continue.`)) return bad(cfm.m);
+        if (l.amt && v.ld < l.amt && !cfm(`Late work deduction is less than the ${inr(l.amt)} worked out from the agreement. Press Submit again to continue.`)) return bad(cfm.m);
+        const o = { tid: t.id, div: dv, no, date: V('ed2'), type: V('et'), value: v.value, ref: V('em'), workFrom: V('ef'), workTo: V('ew'), je: V('ej'), gstRate: N('eg'), rates: { tds: v.tds, gtds: v.gtds, cess: v.cess, sd: v.sd }, ...c, status: 'Submitted' }, up = await upload($('#eu')); await put('bills', id || uid('v'), x => { if (x.status && x.status !== 'Returned') bad('This bill has already been submitted.'); Object.assign(x, o); x.files = [...(x.files || []), ...up]; log(x, id ? 'Corrected and submitted' : 'Submitted to accounts'); }); return { say: 'Bill sent to accounts', go: `t-${t.id}-run` }; } };
+  },
+  viewbill({ id }) {
+    const b = S.bills.find(x => x.id === id), t = TT(b.tid), n = { tds: 'Income tax TDS', gtds: 'GST TDS', cess: 'Labour cess', sd: 'Security deposit', ld: 'Late work deduction', other: 'Other recovery' }, D = `data-id="${esc(id)}"`;
+    return { title: `Bill ${esc(b.no)}`, note: `${esc(t ? win(t) : '')}, ${esc(divName(b.div))}`, extra: is('accounts') && b.status === 'Submitted' ? btn('backbill', 'Return to division', 'd', D) + btn('passbill', 'Pass bill', 'p', D) : is('accounts') && b.status === 'Passed' ? btn('paybill', 'Enter payment', 'p', D) : is('division') && b.status === 'Returned' ? btn('bill', 'Correct bill', 'p', D) : '',
+      body: `<dl><div><dt>Status</dt><dd class="${STC[b.status]}">${b.status}</dd></div><div><dt>Bill date</dt><dd>${dt(b.date)}</dd></div><div><dt>${esc(colName('sap1'))}</dt><dd>${esc(t?.agr?.sap1 || 'Not given')}</dd></div><div><dt>${esc(colName('sap2'))}</dt><dd>${esc(t?.agr?.sap2 || 'Not given')}</dd></div><div><dt>Reference</dt><dd>${esc(b.ref)}</dd></div><div><dt>Period of work</dt><dd>${period(b.workFrom, b.workTo)}</dd></div><div><dt>JE</dt><dd>${esc(b.je || 'Not entered')}</dd></div>${b.pay ? `<div><dt>Payment</dt><dd>${esc(b.pay.ref)}, ${dt(b.pay.date)}</dd></div>` : ''}<div><dt>Papers</dt><dd>${files(b.files)}</dd></div></dl>${b.status === 'Returned' ? `<div class="box"><b class="bad">Returned.</b> ${esc(b.back)}</div>` : ''}<table><tbody><tr><td>Value before GST</td><td class="r num">${inr(b.base)}</td></tr><tr><td>GST</td><td class="r num">${inr(b.gst)}</td></tr>${Object.entries(b.ded).filter(x => x[1]).map(([k, v]) => `<tr><td>${n[k]}${b.rates[k] ? ` (${esc(b.rates[k])}%)` : ''}</td><td class="r num">−${inr(v)}</td></tr>`).join('')}<tr><td><b>Net payable</b></td><td class="r num"><b>${inr(b.net)}</b></td></tr></tbody></table><p class="soft sm">${(b.log || []).map(l => `${esc(l.what)}, ${esc(l.by)}, ${when(l.at)}`).join('<br>')}</p>` };
+  },
+  backbill: ({ id }) => reason('Return bill to division', '', 'Return bill', async w => { await put('bills', id, b => { b.status = 'Returned'; b.back = w; log(b, 'Returned: ' + w); }); return { say: 'Bill returned' }; }, 1),
+  passbill: ({ id }) => confirmF('Pass this bill?', `Net payable ${inr(S.bills.find(b => b.id === id).net)}.`, 'Pass bill', async () => { await put('bills', id, b => { b.status = 'Passed'; log(b, 'Passed for payment'); }); return { say: 'Bill passed' }; }),
+  paybill: ({ id }) => ({ title: 'Enter payment', note: `Net payable ${inr(S.bills.find(b => b.id === id).net)}`, ok: 'Mark as paid', body: `<div class="fs">${F('yr', 'Voucher or UTR number', { req: 1 })}${F('yd', 'Paid on', { t: 'date', v: today(), req: 1 })}</div>`, async save() { const p = { ref: V('yr'), date: V('yd') }; await put('bills', id, b => { b.status = 'Paid'; b.pay = p; log(b, 'Payment entered: ' + p.ref); }); return { say: 'Bill marked paid' }; } }),
+  cols: () => ({ title: 'Column names', ok: 'Save names', note: 'These headings show in Running tenders and on each agreement.', body: `<div class="fs">${Object.keys(COL).map(k => F('c_' + k, esc(COL[k]), { v: colName(k), req: 1 })).join('')}</div>`, async save() { const o = {}; for (const k in COL) o[k] = V('c_' + k); await put('cfg', 'cols', x => { Object.assign(x, o); }); return { say: 'Column names saved' }; } }),
+  old({ id }) {
+    const t = id ? TT(id) : { old: true, divs: [is('division') ? S.me.div : ''] }, a = t.agr || {}, C = k => esc(colName(k)), full = t.old;
+    return { title: id ? 'Edit running tender' : 'Add previous tender', ok: 'Save', note: id ? `${esc(a.no)}` : 'For agreements made before you started using this app.', extra: id && full && !S.bills.some(b => b.tid === id) ? btn('delold', 'Remove', 'd', `data-id="${esc(id)}"`) : '',
+      body: `<div class="fs">${full ? `${F('o_no', C('no'), { v: t.no, req: 1 })}${F('o_agr', C('agr'), { v: a.no, req: 1 })}${F('o_date', C('date'), { t: 'date', v: a.date, req: 1 })}${F('o_div', 'Division', { v: t.divs[0], opts: S.divs.filter(d => !is('division') || d.id === S.me.div).map(d => [d.id, d.name]) })}${F('o_amount', C('amount') + ' (₹)', { t: 'number', v: a.amount, req: 1 })}` : ''}${F('o_di', C('di') + ' (₹)', { t: 'number', v: a.di || '' })}${full ? F('o_firm', C('firm'), { v: win(t), req: 1 }) : ''}${F('o_vendor', C('vendor'), { v: a.vendor })}${F('o_sap1', C('sap1'), { v: a.sap1 })}${F('o_sap2', C('sap2'), { v: a.sap2 })}${full ? F('o_work', C('work'), { t: 'area', v: t.title, req: 1, w: 1 }) : ''}
+      ${F('o_start', 'Period of work, from', { t: 'date', v: a.start })}${F('o_end', 'Period of work, to', { t: 'date', v: L.endDate(a) })}${F('o_je', 'JE name', { v: a.je, list: jes() })}${full ? `${F('o_gst', 'GST rate (%)', { t: 'number', v: a.gst ?? 18 })}${F('o_incl', 'Agreement amount is', { v: a.incl ? 'y' : 'n', opts: [['n', 'Without GST'], ['y', 'Including GST']] })}${F('o_ldr', 'Late work deduction (% a week)', { t: 'number', v: a.ldRate || '' })}${F('o_ldm', 'Maximum deduction (%)', { t: 'number', v: a.ldMax || '' })}${F('o_file', 'Agreement or GeM contract', { t: 'file', many: 1, w: 1 })}` : ''}</div>`,
+      async save() {
+        const st = V('o_start'), en = V('o_end'); if (st && en && en < st) bad('Period of work ends before it starts.');
+        const x = { di: N('o_di'), vendor: V('o_vendor'), sap1: V('o_sap1'), sap2: V('o_sap2'), je: V('o_je') };
+        if (!full) { await T(id, 'Period, JE or codes updated', t => { Object.assign(t.agr, x); t.agr.start = st; if (en !== (L.endDate(t.agr) || '')) (t.agr.ext ||= []).push({ end: en, ref: 'Period corrected', why: 'Entered from Running tenders' }); }); return { say: 'Saved' }; }
+        const r = L.row({ no: V('o_no'), agr: V('o_agr'), date: V('o_date'), amount: V('o_amount'), firm: V('o_firm'), work: V('o_work'), ...x, start: st, end: en }), dv = V('o_div');
+        if (!dv) bad('Choose the division.'); if (r.amount <= 0) bad('Agreement amount must be more than zero.');
+        if (id && r.amount < L.used(S.bills, id)) bad('Amount is less than the bills already entered.'); if (id && dv !== t.divs[0] && S.bills.some(b => b.tid === id)) bad('Bills are entered, so the division cannot be changed.');
+        if (S.tenders.some(y => y.id !== id && y.agr && L.key(y.agr.no) === L.key(r.agr))) bad('This agreement is already on the register.');
+        const g = { gst: N('o_gst'), incl: V('o_incl') === 'y', ldRate: N('o_ldr'), ldMax: N('o_ldm') }, up = await upload($('#o_file'));
+        await putOld(id || oldId(r), r, dv, g, up, id ? 'Previous tender edited' : 'Previous tender added'); return { say: 'Previous tender saved' };
+      } };
+  },
+  delold: ({ id }) => confirmF('Remove this previous tender?', `${esc(TT(id).agr.no)}. No bill is entered against it. This cannot be undone.`, 'Remove', async () => { if (S.bills.some(b => b.tid === id)) bad('A bill is entered against it.'); if (db) await db.doc('tenders/' + id).delete(); S.tenders = S.tenders.filter(t => t.id !== id); render(); return { say: 'Removed', go: 'bills' }; }, 1),
+  imp: () => ({ title: 'Upload previous list', ok: 'Read the list', note: 'Use the same order as your list: tender no., agreement no., date, two amounts, firm, vendor code, PO number, DI number, name of work. Excel may add period from, period to and JE after that.', extra: dl ? btn('csv', 'Blank format', '', 'data-k="f"') : '',
+    body: `${F('i_file', 'List file', { t: 'file', h: 'PDF, Excel or CSV. Scanned pages cannot be read.' })}${F('i_text', 'Or paste rows from Excel', { t: 'area', rows: 4 })}${F('i_div', 'Division for these tenders', { req: 1, v: is('division') ? S.me.div : '', opts: [...(is('division') ? [] : [['', 'Choose division']]), ...S.divs.filter(d => !is('division') || d.id === S.me.div).map(d => [d.id, d.name])] })}<div class="fs">${F('i_gst', 'GST rate (%)', { t: 'number', v: 18, h: 'You can change it on each bill' })}${F('i_incl', 'Amounts in the list are', { opts: [['n', 'Without GST'], ['y', 'Including GST']] })}</div>`,
+    async save() { const f = $('#i_file').files[0], x = V('i_text'); if (!f && !x) bad('Choose a file or paste the rows.'); const rows = f ? await readList(f) : L.parseRows(x.split(/\r?\n/).map(l => l.split('\t'))); if (!rows.length) bad('No tender could be read. Check that the list is in the attached format and is not a scanned picture.'); S.imp = { rows, dv: V('i_div'), gst: N('i_gst'), incl: V('i_incl') === 'y' }; return { next: ['impok', {}] }; } }),
+  impok() {
+    const m = S.imp; if (!m) return null; const have = new Set(S.tenders.filter(t => t.agr).map(t => L.key(t.agr.no))), seen = new Set();
+    m.rows.forEach(r => { const k = L.key(r.agr); r.dup = have.has(k) || seen.has(k); seen.add(k); });
+    const ok = m.rows.filter(r => !r.err.length && !r.dup).length;
+    return { title: `${pl(m.rows.length, 'agreement')} read`, note: `${ok} new for ${esc(divName(m.dv))}, total ${inr(m.rows.filter(r => !r.err.length && !r.dup).reduce((s, r) => s + r.amount, 0))}. Check the rows before adding.`, ok: ok ? `Add ${pl(ok, 'agreement')}` : '', body: `<div class="pv"><table><thead><tr><th>Add</th><th>${esc(colName('agr'))}</th><th class="r">${esc(colName('amount'))}</th><th>${esc(colName('firm'))}</th></tr></thead><tbody>${m.rows.map((r, i) => `<tr><td>${r.dup ? '<span class="tag">Already added</span>' : r.err.length ? `<span class="tag bad">Missing ${esc(r.err.join(', '))}</span>` : `<input type="checkbox" id="ix${i}" checked aria-label="Add ${esc(r.agr)}">`}</td><td>${esc(r.agr)}<br><span class="soft">${dt(r.date)}</span></td><td class="r num">${inr(r.amount)}</td><td>${esc(r.firm)}</td></tr>`).join('')}</tbody></table></div>`,
+      async save() { const x = m.rows.filter((r, i) => V('ix' + i) === true); if (!x.length) bad('Select at least one row.'); let n = 0; for (const r of x) { $('#go').textContent = `Adding ${++n} of ${x.length}`; await putOld(oldId(r), r, m.dv, { gst: m.gst, incl: m.incl, ldRate: 0, ldMax: 0 }, [], 'Added from previous list'); } S.imp = null; S.bt = 'run'; return { say: `${pl(x.length, 'agreement')} added to Running tenders`, go: 'bills' }; } };
+  },
+  clearsample: () => confirmF('Remove sample tenders?', `${pl(S.tenders.filter(isSample).length, 'made-up tender')} and their bills will be deleted. Your own tenders stay.`, 'Remove sample tenders', async () => { const ids = new Set(S.tenders.filter(isSample).map(t => t.id)); for (const b of S.bills.filter(b => ids.has(b.tid))) if (db) await db.doc('bills/' + b.id).delete(); for (const i of ids) if (db) await db.doc('tenders/' + i).delete(); S.bills = S.bills.filter(b => !ids.has(b.tid)); S.tenders = S.tenders.filter(t => !ids.has(t.id)); render(); return { say: 'Sample tenders removed' }; }, 1),
+  user({ id }) {
+    const u = id ? S.users.find(x => x.id === id) : { active: true };
+    return { title: id ? 'Edit user' : 'Create user ID', ok: 'Save user', note: SV ? '' : 'Passwords work in the GitHub and Supabase version. This trial has none.', extra: SV && id ? btn('resetpw', 'Set new password', '', `data-id="${esc(id)}"`) : '', body: `<div class="fs">${F('un', 'Name', { v: u.name, req: 1 })}${F('ug', 'Designation', { v: u.desig, req: 1 })}${F('ul', 'User ID', { v: u.login, req: 1, h: 'Small letters, digits, dot, dash. For example ewd.azamgarh' })}${SV && !id ? pwField() : ''}${F('ur', 'Works as', { v: u.role || 'division', opts: Object.entries(L.ROLES) })}${F('ud', 'Division', { v: u.div, opts: [['', 'Not applicable'], ...S.divs.map(d => [d.id, d.name])], h: 'Needed for division users' })}${F('ua', 'Status', { v: u.active ? 'y' : 'n', opts: [['y', 'Active'], ['n', 'Stopped']] })}</div>`,
+      async save() { const o = { name: V('un'), desig: V('ug'), login: V('ul').toLowerCase(), role: V('ur'), div: V('ur') === 'division' ? V('ud') : '', active: V('ua') === 'y' }; if (o.role === 'division' && !o.div) bad('Choose the division.'); if (S.users.some(x => x.id !== id && x.login === o.login)) bad('This user ID is taken.'); if (!/^[a-z0-9._-]{3,30}$/.test(o.login)) bad('User ID must be 3 to 30 small letters, digits, dot, dash or underscore.'); if (id === S.me.id && (!o.active || o.role !== 'admin')) bad('You cannot stop or change your own administrator ID.');
+        if (SV && id && o.login !== u.login) bad('A user ID cannot be renamed. Stop this one and create a new one.');
+        if (SV && !id) { const p = V('up'); pwOk(p); await SV.admin({ action: 'create', ...o, password: p }); return { next: ['handover', { login: o.login, pw: p }] }; } await put('users', id || uid('u'), x => { Object.assign(x, o); }); if (id === S.me.id) S.me = S.users.find(x => x.id === id); render(); return { say: SV ? 'User saved' : 'User saved. Choose them under Working as.' }; } };
+  },
+  mypw: ({ first }) => ({ title: first ? 'Choose your own password' : 'Change password', must: first, note: first ? 'The administrator gave you a temporary password. Change it to continue.' : '', ok: 'Save password', body: `${F('w0', first ? 'Temporary password' : 'Present password', { t: 'password', req: 1 })}${F('w1', 'New password', { t: 'password', req: 1, h: 'At least 8 characters, with a letter and a number' })}${F('w2', 'New password again', { t: 'password', req: 1 })}`,
+    async save() { const a = $('#w1').value; pwOk(a); if (a !== $('#w2').value) bad('The two new passwords are not the same.'); if (a === $('#w0').value) bad('Choose a password different from the present one.'); await SV.password($('#w0').value, a); return { say: 'Password changed' }; } }),
+  resetpw({ id }) { const u = S.users.find(x => x.id === id); return { title: 'Set new password', note: `${esc(u.name)}, user ID ${esc(u.login)}. They must change it when they next log in.`, ok: 'Set password', body: pwField(), async save() { const p = V('up'); pwOk(p); await SV.admin({ action: 'reset', id, password: p }); return { next: ['handover', { login: u.login, pw: p }] }; } }; },
+  handover: ({ login, pw }) => ({ title: 'Give these to the user', note: 'The password is shown only now. The user must change it at first login.', body: `<div class="box" id="pp" style="font-size:18px">User ID: <b>${esc(login)}</b><br>Password: <b>${esc(pw)}</b></div>`, extra: btn('copy', 'Copy', 'p') }),
+  div: () => ({ title: 'Add division', ok: 'Save division', body: `<div class="fs">${F('dn', 'Division name', { req: 1 })}${F('dc', 'Circle', { req: 1 })}</div>`, async save() { const o = { name: V('dn'), circle: V('dc') }; if (S.divs.some(d => d.name.toLowerCase() === o.name.toLowerCase())) bad('This division is already added.'); await put('divs', uid('d'), x => { Object.assign(x, o); }); return { say: 'Division saved' }; } }),
+  clear: () => ({ title: 'Remove all tenders and bills?', danger: 1, ok: 'Remove everything', note: `${pl(S.tenders.length, 'tender')} and ${pl(S.bills.length, 'bill')} will be deleted for everyone. This cannot be undone.`, body: F('cx', 'Type REMOVE to continue', { req: 1 }), async save() { if (V('cx') !== 'REMOVE') bad('Type REMOVE in capital letters.'); for (const k of ['bills', 'tenders']) { for (const x of [...S[k]]) if (db) await db.doc(`${k}/${x.id}`).delete(); S[k] = []; } render(); return { say: 'Register is empty' }; } }),
+  paper({ id, k }) { const t = TT(id), p = PAPER[k](t); return { title: p[0], body: `<div class="paper" id="pp">${p[1]}</div>`, extra: btn('copy', 'Copy', '') + (dl ? btn('savep', 'Download', 'p', `data-n="${esc(p[0])}"`) : '') }; },
+};
+const pwOk = p => { if (p.length < 8 || !/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) bad('Password needs at least 8 characters, with a letter and a number.'); };
+const pwField = () => `<div class="f"><label for="up">Password</label><div class="pwr"><input id="up" type="text" autocomplete="off" required>${btn('genpw', 'Make one')}</div><small>At least 8 characters, with a letter and a number</small></div>`;
+const cfm = m => { const w = form.warned ||= new Set(), ok = w.has(m); w.add(m); cfm.m = m; return ok; };
+
+const PAPER = {
+  techp: t => ['Technical evaluation statement', `<h3>Technical evaluation statement</h3><p>${esc(t.no)} (${esc(t.portal)})<br>${esc(t.title)}<br>Estimated cost ${inr(t.estimate)}. Bids closed ${dt(t.close)}.</p><table><tr><th>Condition</th>${L.bidders(t).map(b => `<th>${esc(b.name)}</th>`).join('')}</tr>${t.conds.map(c => `<tr><td>${esc(c.text)}${c.clause ? ` (${esc(c.clause)})` : ''}</td>${L.bidders(t).map(b => `<td>${{ pass: 'Met', fail: 'Not met', clar: 'Clarification' }[L.mark(c, b)] || 'Not marked'}</td>`).join('')}</tr>`).join('')}<tr><th>Result</th>${L.bidders(t).map(b => `<th>${{ in: 'Qualified', out: 'Not qualified', open: 'Pending' }[L.verdict(t, b).state]}</th>`).join('')}</tr></table>${L.bidders(t).filter(b => L.verdict(t, b).state === 'out').map(b => `<p><b>${esc(b.name)}</b> is not qualified. ${L.verdict(t, b).fails.map(c => esc(ground(c, b))).join('; ')}.</p>`).join('')}<p><br>Signatures of committee members</p>`],
+  finp: t => ['Comparative statement', `<h3>Comparative statement of prices</h3><p>${esc(t.no)} (${esc(t.portal)})<br>${esc(t.title)}<br>Estimated cost ${inr(t.estimate)}</p><table><tr><th>Rank</th><th>Bidder</th><th>Price</th><th>On estimate</th></tr>${L.ranking(t).map(x => `<tr><td>L${x.rank}</td><td>${esc(x.b.name)}</td><td>${inr(x.amt)}</td><td>${pct(x.diff)}</td></tr>`).join('')}</table>${t.fin?.rec ? `<p>Recommended for award: <b>${esc(t.bidders[t.fin.rec].name)}</b> at ${inr(t.fin.amount)}. ${esc(t.fin.note || '')}</p>` : ''}<p><br>Signatures of committee members</p>`],
+  loap: t => ['Letter of award draft', `<p><b>DRAFT</b></p><p>Letter no. ${esc(t.award.no)}<br>Date ${dt(t.award.date)}</p><p>To,<br>M/s ${esc(win(t))}</p><p><b>Subject: Award of ${esc(t.title)}</b><br>Reference: ${esc(t.portal)} tender no. ${esc(t.no)}</p><p>Your offer against the above tender has been accepted at a contract price of ${inr(t.award.amount)}. The work or supply is to be completed within ${pl(t.period, 'day')} as per the tender conditions.</p><p>Please submit a performance guarantee of ${inr(Math.round(t.award.amount * t.award.pbgPct / 100))} (${esc(t.award.pbgPct)}%) and sign the agreement by ${dt(t.award.signBy)}.</p><p>Concerned division: ${t.divs.map(d => esc(divName(d))).join(', ')}</p><p><br>Signature and designation</p>`],
+};
+const csv = rows => '\ufeff' + rows.map(r => r.map(x => { let s = String(x ?? ''); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }).join(',')).join('\r\n');
+
+const open_blank = () => window.open('', '_blank');
+/* ---------- events ---------- */
+const DO = {
+  async openfile({ id }) { const w = open_blank(); try { const u = await SV.file(id); w ? w.location = u : location.href = u; } catch (e) { w?.close(); say(e.user ? e.message : 'The file could not be opened.'); } },
+  genpw() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(9)); $('#up').value = 'Tb' + [...b].map(x => a[x % a.length]).join('') + (b[0] % 8 + 2); },
+  async logout() { shut(); if (SV) { await SV.logout(); location.hash = 'home'; location.reload(); return; } S.me = null; S.out = 1; LS.set('tb-user', ''); render(); scrollTo(0, 0); },
+  shut, as({ role }) { const t = TT(route().id), u = S.users.find(x => x.active && x.role === role && (role !== 'division' || t?.divs.includes(x.div))); u ? login(u) : say('No active user for this desk. The administrator can create one.'); },
+  async copy() { try { await navigator.clipboard.writeText($('#pp').innerText); say('Copied'); } catch { $('#err').textContent = 'Copy is blocked here. Select the text and copy it.'; } },
+  async savep({ n }) { try { await dl.save({ filename: n.replace(/ /g, '-') + '.html', data: `<!DOCTYPE html><meta charset="utf-8"><title>${esc(n)}</title><style>body{font:15px/1.5 sans-serif;max-width:900px;margin:30px auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #666;padding:6px;text-align:left}</style>${$('#pp').innerHTML}` }); } catch { say('Download was not completed'); } },
+  btab({ k }) { S.bt = k; S.q = ''; render(); },
+  async csv({ k }) {
+    if (k === 'r' || k === 'f') { const head = [...Object.keys(COL).map(colName), 'Period from', 'Period to', 'JE name'], rows = k === 'f' ? [head] : [[...head, 'Billed', 'Balance'], ...runList().map(t => { const a = t.agr; return [t.no, a.no, dt(a.date), a.amount, a.di, win(t), a.vendor, a.sap1, a.sap2, t.title, a.start && dt(a.start), L.endDate(a) && dt(L.endDate(a)), a.je, doneOf(t), share(t) - doneOf(t)]; })]; try { await dl.save({ filename: k === 'f' ? 'previous-tender-format.csv' : 'running-tenders.csv', data: csv(rows) }); } catch { say('Download was not completed'); } return; }
+    const r = k === 't' ? [['Tender no', 'Portal', 'Work', 'Category', 'Divisions', 'Estimate', 'Bids close', 'Stage', 'Contractor', 'Contract price', 'Agreement no', 'Agreement date', 'Complete by', 'Guarantee expires', 'Billed'], ...mineT().map(t => [t.no, t.portal, t.title, t.cat, t.divs.map(divName).join('; '), t.estimate, t.close, stName(t), win(t), t.award?.amount, t.agr?.no, t.agr?.date, t.agr && L.endDate(t.agr), t.agr?.pbg?.exp, t.agr ? L.used(S.bills, t.id, is('division') ? S.me.div : null) : ''])] : [['Bill no', 'Date', 'Type', 'Division', 'Work', 'Agreement no', colName('sap1'), colName('sap2'), 'Contractor', 'Period from', 'Period to', 'JE name', 'Value before GST', 'GST', 'Income tax TDS', 'GST TDS', 'Labour cess', 'Security deposit', 'Late work', 'Other', 'Net payable', 'Status', 'Payment ref'], ...mineB().map(b => { const t = TT(b.tid); return [b.no, b.date, b.type, divName(b.div), t?.title, t?.agr?.no, t?.agr?.sap1, t?.agr?.sap2, t && win(t), b.workFrom, b.workTo, b.je, b.base, b.gst, b.ded.tds, b.ded.gtds, b.ded.cess, b.ded.sd, b.ded.ld, b.ded.other, b.net, b.status, b.pay?.ref]; })];
+    try { await dl.save({ filename: k === 't' ? 'tender-register.csv' : 'bill-register.csv', data: csv(r) }); } catch { say('Download was not completed'); }
+  },
+  async sample() { try { const d = await (await fetch('sample.json')).json(); for (const k of ['divs', 'users', 'tenders', 'bills']) for (const x of d[k]) if (!S[k].some(y => y.id === x.id)) { if (db) await db.doc(`${COLS[k]}/${x.id}`).set(x); S[k].push(x); } pick(); render(); } catch (e) { console.error(e); say('Sample tenders could not be loaded'); } },
+};
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-stage]'); if (s) { S.fs = s.dataset.stage; S.q = ''; }
+  const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+  const { act, ...a } = b.dataset; DO[act] ? DO[act](a) : open(act, a);
+});
+$('#main').addEventListener('input', e => { if (['q', 'fs', 'fd'].includes(e.target.id)) { S[e.target.id] = e.target.value; render(); } });
+$('#who').addEventListener('change', e => { e.target.blur(); login(S.users.find(u => u.id === e.target.value)); });
+addEventListener('hashchange', () => { if (form?.f.must) return; shut(); render(); scrollTo(0, 0); });
+$('#lform').addEventListener('submit', async e => { e.preventDefault();
+  if (SV) {
+    const id = $('#sid').value, pw = $('#spw').value, b = $('#lbtn'); $('#lerr').textContent = '';
+    if (!id.trim() || !pw) { $('#lerr').textContent = 'Enter your user ID and password.'; return; }
+    b.disabled = true; b.textContent = 'Logging in…';
+    try { await SV.login(id, pw); $('#spw').value = ''; await begin(); } catch (x) { $('#lerr').textContent = x.user ? x.message : 'Could not reach the server. Try again.'; S.me = null; lock(); }
+    b.disabled = false; b.textContent = 'Login'; return;
+  } const u = S.users.find(x => x.id === $('#lu').value); if (!u) { $('#lerr').textContent = 'Choose a user ID.'; return; } $('#lerr').textContent = ''; location.hash = 'home'; login(u); });
+function login(u) { S.me = u; S.fd = ''; LS.set('tb-user', u.id); render(); say(`Working as ${u.name}, ${L.ROLES[u.role].toLowerCase()}`); }
+function pick() { if (SV) { S.me = SV.me; return; } const u = S.users.filter(x => x.active); S.me = u.find(x => x.id === (S.me?.id || LS.get('tb-user'))) || null; }
+
+/* ---------- start ---------- */
+async function begin() { await SV.load(); pick(); render(); if (S.me.mc && !form) open('mypw', { first: 1 }); }
+async function start(saved) {
+  if (SV) {
+    document.body.classList.add('sv'); dl = { save: async ({ filename, data }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } };
+    if (SV.wrong) { $('#boot').textContent = ''; lock(); $('#lerr').textContent = SV.wrong; $('#lbtn').disabled = true; return; }
+    db = SV.db; assets = { upload: SV.upload }; SV.onout = async m => { await SV.logout(); S.me = null; shut(); lock(); $('#lerr').textContent = m; };
+    for (const k in COLS) db.collection(COLS[k]).onSnapshot(s => { S[k] = s.docs.map(d => d.data()); S.ready[k] = 1; if (Object.keys(S.ready).length === Object.keys(COLS).length) { clearTimeout(begin.t); begin.t = setTimeout(() => { if (!SV.me) return; pick(); render(); if (S.me.mc && !form) open('mypw', { first: 1 }); }, 0); } });
+    try { if (await SV.open()) await begin(); else lock(); } catch (x) { lock(); $('#lerr').textContent = x.user ? x.message : 'Could not reach the server. Try again.'; }
+    return;
+  }
+  const use = async n => { try { return await window.claude?.use(n) ?? null; } catch { return null; } };
+  const go = () => {
+    pick();
+    if (!S.users.length) { $('#boot').innerHTML = empty('Register is empty', 'Load the sample tenders to see how the app works.', btn('sample', 'Load sample tenders', 'p')); return; }
+    render();
+    if (saved?.form && S.tenders.length) { const f = saved.form; saved = null; try { open(f.name, f.a, f.vals); } catch { shut(); } }
+  };
+  use('assets').then(a => assets = a); use('downloads').then(d => { dl = d; if (S.me) render(); });
+  db = await use('db');
+  if (!db) {
+    try { const d = await (await fetch('sample.json')).json(); for (const k in COLS) S[k] = d[k] || []; } catch { }
+    $('#note').textContent = 'Practice view. Changes here are lost when you close the page.'; go(); return;
+  }
+  const timer = setTimeout(() => $('#note').textContent = $('#boot').textContent = 'The register is slow to answer. Please wait.', 10000);
+  for (const k in COLS) db.collection(COLS[k]).onSnapshot(s => {
+    S[k] = s.docs.map(d => d.data()); if (!s.metadata.fromCache) S.ready[k] = 1;
+    if (Object.keys(S.ready).length === Object.keys(COLS).length) { clearTimeout(timer); $('#note').textContent = ''; go(); }
+  }, () => { clearTimeout(timer); $('#note').textContent = $('#boot').textContent = 'The register cannot be reached. Reopen the page to try again.'; });
+}
+const h = window.claude?.hot;
+h?.snapshot?.(() => ({ form: form?.f.ok ? { name: form.name, a: form.a, vals: [...$('#dlg').querySelectorAll('input,select,textarea')].filter(e => e.id && !/file|password/.test(e.type) && e.id !== 'up').map(e => [e.id, /checkbox|radio/.test(e.type) ? e.checked : e.value]) } : null }));
+h?.ready ? h.ready(start) : start(h?.data ?? {});
+}
