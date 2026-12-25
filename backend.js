@@ -7,7 +7,7 @@ window.TBServer = (() => {
   let rev = 0, last = null, timer = 0, busy = null;
   const mail = id => { id = id.trim().toLowerCase(); return id.includes('@') ? id : id + DOMAIN; };   // a full email is used as it is
   const say = m => Object.assign(new Error(m), { user: 1 });
-  const rpc = async (n, a) => { const { data, error } = await sb.rpc(n, a); if (error) throw error.code === 'P0001' ? say(error.message) : error.code === 'PGRST202' ? say('The database is not set up. Run setup.sql in Supabase.') : error; return data; };
+  const rpc = async (n, a) => { const { data, error } = await sb.rpc(n, a); if (error) throw error.code === 'P0001' ? say(error.message) : error.code === 'PGRST202' ? say('The database is not set up. Run setup.sql in Supabase.') : /fetch|network/i.test(error.message || '') ? error : say('Not saved. The server said: ' + error.message + (error.code ? ' (' + error.code + ')' : '')); return data; };
   const snap = l => ({ docs: l.map(d => ({ id: d.id, exists: true, data: () => d })), metadata: { fromCache: false } });
   const pull = (force) => busy ||= (async () => {
     try {
