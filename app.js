@@ -31,12 +31,33 @@ async function put(key, id, fn) {
 }
 const log = (o, what) => { (o.log ||= []).push({ at: new Date().toISOString(), by: `${S.me.name}, ${S.me.desig}`, what }); if (o.log.length > 300) o.log.shift(); };
 const T = (id, what, fn) => put('tenders', id, t => { fn(t); log(t, what); });
-const say = m => { $('#toast').textContent = m; clearTimeout(say.t); say.t = setTimeout(() => $('#toast').textContent = '', 4200); };
+const say = m => { if (S.nt) { m += '. ' + S.nt; S.nt = ''; } $('#toast').textContent = m; clearTimeout(say.t); say.t = setTimeout(() => $('#toast').textContent = '', 4200); };
 
-async function upload(input) {
+// Where a paper is kept in the office Google Drive, so that people can also find it there.
+const place = (kind, t, x = {}) => { const d = (t?.divs || []).map(divName).join(', ') || 'Not given', at = x.date || t?.agr?.date || t?.published || today(), no = x.no || (kind === 'Agreements' ? t?.agr?.no : '') || t?.no || ''; return { pre: kind === 'Agreements' || kind === 'Bills' ? no.replace(/\s*\(.*/, '') : '', path: kind === 'Bidder papers' ? [kind, L.fy(at), no || 'Tender', x.firm].filter(Boolean) : [kind, d, L.fy(at)], agr: kind === 'Agreements' }; };
+// A scanned agreement is made smaller by saving its page pictures again at a lower quality. Typed text is not touched, and a digitally signed file is never changed.
+async function shrink(f) {
+  if (!/\.pdf$/i.test(f.name) || f.size < 400000) return f;
+  try {
+    const u = new Uint8Array(await f.arrayBuffer()), raw = new TextDecoder('latin1').decode(u); if (/\/ByteRange|\/Encrypt\b/.test(raw)) return f;
+    const P = await lib('PDFLib', 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'), N = P.PDFName.of, d = await P.PDFDocument.load(u, { updateMetadata: false }); if (d.catalog.get(N('AcroForm'))) return f;
+    let done = 0;
+    for (const [ref, o] of d.context.enumerateIndirectObjects()) {
+      if (!(o instanceof P.PDFRawStream) || String(o.dict.get(N('Subtype'))) !== '/Image' || !/^\[?\s*\/DCTDecode\s*\]?$/.test(String(o.dict.get(N('Filter')))) || o.contents.length < 60000 || o.dict.get(N('Decode')) || o.dict.get(N('Mask')) || o.dict.get(N('SMask')) || o.dict.get(N('DecodeParms'))) continue;
+      const cs = d.context.lookup(o.dict.get(N('ColorSpace'))), icc = cs instanceof P.PDFArray ? cs.lookup(1) : null; if (!/^\/Device(RGB|Gray)$/.test(String(cs)) && !(icc?.dict && /^[13]$/.test(String(icc.dict.get(N('N')))))) continue;
+      const im = await createImageBitmap(new Blob([o.contents], { type: 'image/jpeg' })), c = document.createElement('canvas'); if (im.width !== Number(String(d.context.lookup(o.dict.get(N('Width'))))) || im.height !== Number(String(d.context.lookup(o.dict.get(N('Height')))))) { im.close(); continue; }
+      c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0); im.close();
+      const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .55)); c.width = c.height = 0; if (!b || b.size > o.contents.length * .85) continue;
+      const dict = o.dict.clone(d.context); dict.set(N('ColorSpace'), N('DeviceRGB')); dict.set(N('Length'), P.PDFNumber.of(b.size)); d.context.assign(ref, P.PDFRawStream.of(dict, new Uint8Array(await b.arrayBuffer()))); done++;
+    }
+    if (!done) return f;
+    const out = await d.save(); return out.length < f.size * .85 && (await P.PDFDocument.load(out)).getPageCount() === d.getPageCount() ? new File([out], f.name, { type: 'application/pdf' }) : f;
+  } catch (e) { console.warn('kept as it is', e); return f; }
+}
+async function upload(input, at) {
   const out = [];
-  for (const f of input?.files || []) {
-    if (assets) { const a = await assets.upload(f); out.push({ id: a.id, name: f.name, size: f.size }); }
+  for (let f of input?.files || []) {
+    if (assets) { if (at?.agr) f = await shrink(f); const a = await assets.upload(f, at); out.push({ id: a.id, name: f.name, size: f.size }); }
     else out.push({ name: f.name });
   }
   return out;
@@ -130,8 +151,19 @@ const empty = (h, p, b = '') => `<div class="box stack-y"><h2>${h}</h2><p>${p}</
 const btn = (act, label, c = '', data = '') => `<button type="button" class="btn ${c}" data-act="${act}" ${data}>${label}</button>`;
 const tItem = (t, tab, right, sub) => `<a class="item" href="${link(t, tab)}"><span><b>${esc(t.title)}</b><br><span class="soft sm">${sub}</span></span><span class="num">${right}</span></a>`;
 
+const drv = () => S.cfg.find(x => x.id === 'drive'), full = d => d?.lim > 0 ? d.used / d.lim * 100 : 0;
+const inSup = () => { const m = new Map(), add = (a, at) => { for (const f of a || []) if (f.id && !f.id.startsWith('g_')) m.set(f.id, { id: f.id, name: f.name, folder: at().path, pre: at().pre }); };
+  for (const t of S.tenders) { add(t.files, () => place('Tender papers', t)); for (const c of t.corr || []) add(c.files, () => place('Tender papers', t)); add(t.award?.files, () => place('Award letters', t)); for (const b of Object.values(t.bidders || {})) { const at = () => place('Bidder papers', t, { firm: b.name }); add(b.files, at); for (const k of Object.values(b.marks || {})) add(k.files, at); } add(t.agr?.files, () => place('Agreements', t)); }
+  for (const b of S.bills) { const t = S.tenders.find(x => x.id === b.tid); add(b.files, () => place('Bills', t, b)); } return [...m.values()]; };
+let onHome = 0; const dueNote = d => d?.on && d.due >= today() ? `<div class="box stack-y" style="border-color:var(--red)"><h2 class="bad">Google Drive is ${full(d).toFixed(0)}% full</h2><p>Completed agreement copies of <b>${d.fy}-${String(d.fy + 1).slice(2)}</b> will move to the Drive trash on <b>${dt(d.due)}</b>. Google keeps them there for 30 days, then deletes them. Download this year’s folders from Google Drive before that. Running agreements and those with unpaid bills stay.</p><div class="row">${btn('drvhold', 'Do not delete agreements', 'd')}</div></div>` : '';
+const driveBox = () => { const d = drv(), p = full(d); return !d?.on ? `<section class="box stack-y"><div class="row sp"><h2>Google Drive</h2>${btn('drive', 'Connect Google Drive', 'p')}</div><p class="soft">Save agreements and bidder papers in the office Google Drive. A free account gives 15 GB.</p></section>` : `${dueNote(d)}<section class="box stack-y"><div class="row sp"><h2>Google Drive</h2><div class="row">${btn('drvcheck', 'Check now')}${btn('drvset', 'Settings')}</div></div>
+    <p><b>${mb(d.used || 0)}</b> used of ${d.lim > 0 ? mb(d.lim) : 'an unlimited plan'}${d.lim > 0 ? ` (${p < 1 ? 'less than 1' : p.toFixed(0)}%)` : ''}. Tender Babu has ${pl(d.n, 'paper')} there, ${mb(d.size || 1)}.</p><div class="bar" style="height:18px"><i style="width:${Math.min(100, p)}%;${p >= 80 ? 'background:var(--red)' : ''}"></i></div>
+    <p class="soft">Bidder papers ${d.mode === 'trash' ? 'move to the Drive trash' : 'move to the Archive folder'} ${pl(d.months, 'month')} after the award. ${d.arch ? `${pl(d.arch, 'paper')} in the archive. ` : ''}${d.trash ? `${pl(d.trash, 'paper')} removed so far. ` : ''}${d.hold ? 'Agreements are never deleted.' : 'If Drive is 90% full, archived bidder papers go first, then the oldest year of completed agreements after 30 days’ notice.'}</p>
+    ${d.sup ? `<div class="row sp"><p>${pl(d.sup, 'paper')} still in Supabase.</p>${btn('drvfind', 'Move to Google Drive', 's')}</div>` : ''}</section>`; };
+
 const PAGES = {
   home() {
+    if (SV && S.me.role === 'admin' && dueNote(drv()) && !onHome) { onHome = 1; try { return dueNote(drv()) + PAGES.home(); } finally { onHome = 0; } }
     const w = waiting(), d = dates(), ts = mineT(), now = today();
     const h = `<div class="row sp"><h1>${w.length ? `${pl(w.length, 'file')} waiting for you` : 'Nothing is waiting for you'}</h1>${is('tender') ? btn('tender', 'Add tender', 'p') : is('division') ? btn('pickbill', 'Enter bill', 'p') : ''}</div>`;
     if (!ts.length) return h + empty('No tenders yet', is('tender') ? 'Upload the tenders you have already awarded, or add a new tender after you float it on GeM or the e-Tender portal.' : 'Tenders will appear here once the tender cell adds them' + (is('division') ? ' for your division.' : '.'), S.tenders.length || SV ? (is('tender', 'division') ? btn('imp', 'Upload previous list', 'p') : '') + (is('admin') ? '<a class="btn" href="#users">Add divisions and user IDs</a>' : '') : btn('sample', 'Load sample tenders'));
@@ -173,7 +205,8 @@ const PAGES = {
     if (!is('admin')) return empty('Administrator only', 'Switch to the administrator to create user IDs.');
     return `<div class="row sp"><h1>Users and divisions</h1><div class="row">${btn('user', 'Create user ID', 'p')}${btn('div', 'Add division')}</div></div>
     <table class="stack"><thead><tr><th>Name</th><th>User ID</th><th>Works as</th><th>Division</th><th>Status</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr><td><b>${esc(u.name)}</b><br><span class="soft sm">${esc(u.desig)}</span></td><td>${esc(u.login)}</td><td>${L.ROLES[u.role]}</td><td>${u.div ? esc(divName(u.div)) : 'All'}</td><td><span class="tag ${u.active ? 'ok' : 'bad'}">${u.active ? 'Active' : 'Stopped'}</span></td><td>${btn('user', 'Edit', 's', `data-id="${esc(u.id)}"`)}</td></tr>`).join('')}</tbody></table>
-    ${SV ? `<section class="box stack-y"><div class="row sp"><h2>Space used by papers</h2>${btn('space', S.use ? 'Check again' : 'Check space')}</div>${S.use ? `<p><b>${mb(S.use.size)}</b> used by ${pl(S.use.n, 'file')}. The free Supabase plan gives 1 GB.</p><div class="bar" style="height:18px"><i style="width:${Math.min(100, S.use.size / 10737418.24)}%;${S.use.size > 858993459 ? 'background:var(--red)' : ''}"></i></div><p class="soft">${S.use.size < 1073741824 ? `About ${mb(1073741824 - S.use.size)} left.${S.use.n ? ` That is room for about ${Math.floor((1073741824 - S.use.size) / (S.use.size / S.use.n)).toLocaleString('en-IN')} more files of the same average size.` : ''}` : 'The free limit is crossed. Upgrade the plan or remove old papers in Supabase.'}</p>` : '<p class="soft">Agreements, bills and tender papers are kept in your own Supabase project, under Storage, in the private bucket tender-papers.</p>'}</section>` : ''}
+    ${SV ? driveBox() : ''}
+    ${SV ? `<section class="box stack-y"><div class="row sp"><h2>${drv()?.on ? 'Papers still in Supabase' : 'Space used by papers'}</h2>${btn('space', S.use ? 'Check again' : 'Check space')}</div>${S.use ? `<p><b>${mb(S.use.size)}</b> used by ${pl(S.use.n, 'file')}. The free Supabase plan gives 1 GB.</p><div class="bar" style="height:18px"><i style="width:${Math.min(100, S.use.size / 10737418.24)}%;${S.use.size > 858993459 ? 'background:var(--red)' : ''}"></i></div><p class="soft">${S.use.size < 1073741824 ? `About ${mb(1073741824 - S.use.size)} left.${S.use.n ? ` That is room for about ${Math.floor((1073741824 - S.use.size) / (S.use.size / S.use.n)).toLocaleString('en-IN')} more files of the same average size.` : ''}` : 'The free limit is crossed. Upgrade the plan or remove old papers in Supabase.'}</p>` : '<p class="soft">Agreements, bills and tender papers are kept in your own Supabase project, under Storage, in the private bucket tender-papers.</p>'}</section>` : ''}
     <section class="box stack-y"><h2>${SV ? 'Clear the register' : 'Start your own trial'}</h2><p>${S.tenders.some(isSample) ? 'Remove only the made-up tenders, or clear the whole register for everyone.' : 'This deletes every tender and bill for everyone.'} Users and divisions stay.</p><div class="row">${S.tenders.some(isSample) ? btn('clearsample', 'Remove sample tenders only') : ''}${btn('clear', 'Remove all tenders and bills', 'd')}</div></section>`;
   },
 
@@ -482,8 +515,8 @@ async function readDoc(f, tell = () => { }, maxOcr = 12) {
   }
   d.destroy(); return o;
 }
-const stored = async f => new File([await (await fetch(SV ? await SV.file(f.id) : '/_blob/' + encodeURIComponent(f.id))).blob()], f.name);
-const upOne = async f => assets ? { id: (await assets.upload(f)).id, name: f.name, size: f.size } : { name: f.name };
+const stored = async f => new File([SV ? await SV.blob(f.id) : await (await fetch('/_blob/' + encodeURIComponent(f.id))).blob()], f.name);
+const upOne = async (f, at) => assets ? { id: (await assets.upload(f, at)).id, name: f.name, size: f.size } : { name: f.name };
 // Reads tender papers and returns fields and conditions together, whichever file they are in.
 async function readTender(list, tell) {
   const pages = []; let unread = 0;
@@ -541,13 +574,13 @@ const FORMS = {
         if (!divs.length) bad('Choose at least one division.'); if (N('te') <= 0) bad('Estimated cost must be more than zero.');
         if (V('tl') < V('td')) bad('Closing date is before the published date.'); if (V('to') < V('tl')) bad('Technical opening is before bids close.');
         if (S.tenders.some(x => x.id !== id && x.no.toLowerCase() === V('tn').toLowerCase())) bad('This tender number is already on the register.');
-        const d = { portal: V('tp'), no: V('tn'), title: V('tt'), cat: V('tc'), estimate: N('te'), emd: N('tm'), fee: N('tf'), published: V('td'), close: V('tl'), open: V('to'), period: N('tr'), quote: V('tq'), divs }, cs = pickConds(auto.conds, 'rc_'), up = await upload($('#tu')), k = id || uid('t');
+        const d = { portal: V('tp'), no: V('tn'), title: V('tt'), cat: V('tc'), estimate: N('te'), emd: N('tm'), fee: N('tf'), published: V('td'), close: V('tl'), open: V('to'), period: N('tr'), quote: V('tq'), divs }, cs = pickConds(auto.conds, 'rc_'), up = await upload($('#tu'), place('Tender papers', d, { date: d.published })), k = id || uid('t');
         await T(k, id ? 'Tender details edited' : 'Tender added to register', x => { if (x.locked) bad('Conditions are locked. Use a corrigendum.'); Object.assign(x, d); x.files = [...(x.files || []), ...up]; if (cs.length && !x.conds?.length) x.conds = cs; });
         return { say: cs.length ? `Tender saved with ${pl(cs.length, 'condition')}` : 'Tender saved', go: `t-${k}-${id ? 'tender' : 'cond'}` };
       } };
   },
   corr: ({ id }) => ({ title: 'Add corrigendum', ok: 'Save corrigendum', body: `<div class="fs">${F('cn', 'Corrigendum number', { req: 1 })}${F('cl', 'Bids now close on', { t: 'date', v: TT(id).close, req: 1 })}${F('co', 'Technical opening on', { t: 'date', v: TT(id).open, req: 1 })}${F('cw', 'What changed', { t: 'area', req: 1, w: 1 })}${F('cu', 'Corrigendum file', { t: 'file', w: 1 })}</div>`,
-    async save() { if (V('co') < V('cl')) bad('Technical opening is before bids close.'); const up = await upload($('#cu')), c = { no: V('cn'), what: V('cw'), files: up, at: today() }, cl = V('cl'), co = V('co'); await T(id, `Corrigendum ${c.no}`, t => { (t.corr ||= []).push(c); t.close = cl; t.open = co; }); return { say: 'Corrigendum saved' }; } }),
+    async save() { if (V('co') < V('cl')) bad('Technical opening is before bids close.'); const up = await upload($('#cu'), place('Tender papers', TT(id))), c = { no: V('cn'), what: V('cw'), files: up, at: today() }, cl = V('cl'), co = V('co'); await T(id, `Corrigendum ${c.no}`, t => { (t.corr ||= []).push(c); t.close = cl; t.open = co; }); return { say: 'Corrigendum saved' }; } }),
   rdconds({ id }) {
     const f = (TT(id).files || []).filter(x => x.id && /\.(pdf|png|jpe?g|webp)$/i.test(x.name));
     return { title: 'Read conditions from tender document', ok: 'Read conditions', note: f.length ? `Uploaded papers: ${esc(f.map(x => x.name).join(', '))}` : 'No readable paper is uploaded with this tender. Choose the tender document.', body: `${F('rf', f.length ? 'Or choose another file' : 'Tender document', { t: 'file', many: 1 })}<p id="prog" role="status"></p>`,
@@ -580,7 +613,7 @@ const FORMS = {
   bidder({ id, b }) {
     const x = b ? TT(id).bidders[b] : {};
     return { title: b ? 'Bidder details' : 'Add bidder', ok: 'Save bidder', extra: b ? `<button type="button" class="btn d" data-act="delbidder" data-id="${esc(id)}" data-b="${esc(b)}">Remove</button>` : '', body: `<div class="fs">${F('bn', 'Firm name', { v: x.name, req: 1, w: 1 })}${F('bg', 'GST number', { v: x.gst })}${F('bp', 'Contact', { v: x.ph })}${F('be', 'Earnest money', { v: x.emd, opts: [['Paid', 'Paid'], ['Exempt', 'Exempted'], ['Not paid', 'Not paid']] })}${F('br', 'Payment or exemption reference', { v: x.emdRef })}${F('bu', 'Bid documents', { t: 'file', many: 1, w: 1 })}</div><p>${files(x.files)}</p>`,
-      async save() { const o = { name: V('bn'), gst: V('bg'), ph: V('bp'), emd: V('be'), emdRef: V('br') }; if (L.bidders(TT(id)).some(y => y.id !== b && y.name.toLowerCase() === o.name.toLowerCase())) bad('This firm is already added.'); const up = await upload($('#bu')), k = b || uid('b'); await T(id, `Bidder ${b ? 'edited' : 'added'}: ${o.name}`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); t.bidders ||= {}; const y = t.bidders[k] ||= { id: k, n: Date.now(), marks: {} }; Object.assign(y, o); y.files = [...(y.files || []), ...up]; }); return { say: 'Bidder saved' }; } };
+      async save() { const o = { name: V('bn'), gst: V('bg'), ph: V('bp'), emd: V('be'), emdRef: V('br') }; if (L.bidders(TT(id)).some(y => y.id !== b && y.name.toLowerCase() === o.name.toLowerCase())) bad('This firm is already added.'); const up = await upload($('#bu'), place('Bidder papers', TT(id), { firm: o.name })), k = b || uid('b'); await T(id, `Bidder ${b ? 'edited' : 'added'}: ${o.name}`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); t.bidders ||= {}; const y = t.bidders[k] ||= { id: k, n: Date.now(), marks: {} }; Object.assign(y, o); y.files = [...(y.files || []), ...up]; }); return { say: 'Bidder saved' }; } };
   },
   delbidder: ({ id, b }) => reason('Remove this bidder?', 'Use this only for a firm entered by mistake. To exclude a real bidder, mark the condition it does not meet.', 'Remove bidder', async w => { await T(id, `Bidder removed (${TT(id).bidders[b].name}): ${w}`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); delete t.bidders[b]; }); }, 1),
   seebidder({ id, b }) { const x = TT(id).bidders[b]; return { title: esc(x.name), body: `<dl>${[['GST number', x.gst || 'Not given'], ['Contact', x.ph || 'Not given'], ['Earnest money', x.emd], ['Reference', x.emdRef || 'Not given']].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p>${files(x.files)}</p>` }; },
@@ -598,7 +631,7 @@ const FORMS = {
         let v, val = null;
         if (C.kind === 'min') { val = V('mval') === '' ? null : N('mval'); v = V('mclar') ? 'clar' : val == null ? bad('Enter the figure submitted.') : val >= C.min ? 'pass' : 'fail'; } else v = $('[name=mv]:checked')?.value || bad('Choose a result.');
         const note = V('mn'); if (v !== 'pass' && !note) bad(v === 'fail' ? 'Write why it is not met.' : 'Write what clarification is needed.');
-        const up = await upload($('#mu'));
+        const up = await upload($('#mu'), place('Bidder papers', TT(id), { firm: B.name }));
         await T(id, `${B.name}, ${C.text}: ${{ pass: 'met', fail: 'not met', clar: 'clarification asked' }[v]}`, t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); const M = t.bidders[b].marks ||= {}; M[c] = { v, val, note, files: [...(M[c]?.files || []), ...up] }; });
         const t2 = TT(id), order = [t2.bidders[b], ...L.bidders(t2).filter(x => x.id !== b)];
         for (const y of order) { const n = t2.conds.find(k => !y.marks?.[k.id]); if (n) return { next: ['mark', { id, b: y.id, c: n.id }] }; }
@@ -624,7 +657,7 @@ const FORMS = {
   backfin: ({ id }) => reason('Send back recommendation', '', 'Send back', async w => { await T(id, 'Recommendation sent back: ' + w, t => { t.fin = { back: w }; }); return { say: 'Sent back to tender cell' }; }),
   award({ id }) {
     const t = TT(id); return { title: 'Issue letter of award', ok: 'Save award', note: `${esc(t.bidders[t.fin.rec].name)}, ${inr(t.fin.amount)}`, body: `<div class="fs">${F('an', 'Letter number', { req: 1 })}${F('ad', 'Letter date', { t: 'date', v: today(), req: 1 })}${F('ap', 'Performance guarantee (%)', { t: 'number', v: 5, h: 'As per your tender' })}${F('as', 'Sign agreement by', { t: 'date', v: plus(15), req: 1 })}${F('au', 'Signed letter', { t: 'file', w: 1, h: 'You can print the draft from this file’s papers after saving' })}</div>`,
-      async save() { if (V('as') < V('ad')) bad('Signing date is before the letter date.'); const up = await upload($('#au')), a = { no: V('an'), date: V('ad'), pbgPct: N('ap'), signBy: V('as'), files: up }; await T(id, `Letter of award ${a.no} issued`, t => { t.award = { ...a, bid: t.fin.rec, amount: t.fin.amount }; }); return { say: 'Award saved' }; } };
+      async save() { if (V('as') < V('ad')) bad('Signing date is before the letter date.'); const up = await upload($('#au'), place('Award letters', TT(id), { date: V('ad') })), a = { no: V('an'), date: V('ad'), pbgPct: N('ap'), signBy: V('as'), files: up }; await T(id, `Letter of award ${a.no} issued`, t => { t.award = { ...a, bid: t.fin.rec, amount: t.fin.amount }; }); return { say: 'Award saved' }; } };
   },
   emd: ({ id, b }) => ({ title: 'Mark earnest money returned', note: esc(TT(id).bidders[b].name), ok: 'Save', body: F('ed', 'Returned on', { t: 'date', v: today(), req: 1 }), async save() { const d = V('ed'); await T(id, `Earnest money returned to ${TT(id).bidders[b].name}`, t => { t.bidders[b].emdBack = d; }); } }),
   agr({ id }) {
@@ -632,7 +665,7 @@ const FORMS = {
     return { title: gem ? 'Upload GeM contract' : 'Upload agreement', ok: 'Save and open to division', note: `${esc(win(t))}, contract price ${inr(a.amount)}`, body: `<div class="fs">${F('gn', gem ? 'GeM contract number' : 'Agreement number', { req: 1 })}${F('gd', 'Date', { t: 'date', v: today(), req: 1 })}${F('gs', 'Work starts', { t: 'date', v: today(), req: 1 })}${F('ge', 'Complete by', { t: 'date', v: plus(t.period), req: 1 })}${F('gg', 'GST rate (%)', { t: 'number', v: 18 })}${F('gi', 'Contract price is', { v: gem ? 'y' : 'n', opts: [['y', 'Including GST'], ['n', 'Without GST']] })}${F('gb', 'Performance guarantee number', {})}${F('ga', 'Guarantee amount (₹)', { t: 'number', v: Math.round(a.amount * a.pbgPct / 100) })}${F('gx', 'Guarantee expires on', { t: 'date' })}${F('gl', 'Defect liability (months)', { t: 'number', v: 12 })}${F('gr', 'Late work deduction (% a week)', { t: 'number', v: .5 })}${F('gm', 'Maximum deduction (%)', { t: 'number', v: 10 })}
       <div class="w f"><b>Share of each division (₹)</b><small>Total must equal ${inr(a.amount)}. Each division can bill only up to its share.</small></div>${t.divs.map((d, i) => F('al' + i, esc(divName(d)), { t: 'number', v: t.divs.length === 1 ? a.amount : '' })).join('')}${F('gu', gem ? 'GeM contract PDF' : 'Signed agreement', { t: 'file', many: 1, w: 1 })}</div>`,
       async save() { const al = {}; t.divs.forEach((d, i) => al[d] = N('al' + i)); const sum = Object.values(al).reduce((x, y) => x + y, 0); if (Math.abs(sum - a.amount) > .5) bad(`Division shares add up to ${inr(sum)}. They must equal ${inr(a.amount)}.`); if (V('ge') < V('gs')) bad('Completion is before the start date.');
-        const o = { no: V('gn'), date: V('gd'), amount: a.amount, start: V('gs'), end: V('ge'), gst: N('gg'), incl: V('gi') === 'y', pbg: { no: V('gb'), amt: N('ga'), exp: V('gx') }, dlp: N('gl'), ldRate: N('gr'), ldMax: N('gm'), alloc: al }; o.files = await upload($('#gu')); await T(id, `${gem ? 'GeM contract' : 'Agreement'} ${o.no} uploaded`, t => { t.agr = o; }); return { say: 'Saved. The division can now enter bills.' }; } };
+        const o = { no: V('gn'), date: V('gd'), amount: a.amount, start: V('gs'), end: V('ge'), gst: N('gg'), incl: V('gi') === 'y', pbg: { no: V('gb'), amt: N('ga'), exp: V('gx') }, dlp: N('gl'), ldRate: N('gr'), ldMax: N('gm'), alloc: al }; o.files = await upload($('#gu'), place('Agreements', TT(id), o)); await T(id, `${gem ? 'GeM contract' : 'Agreement'} ${o.no} uploaded`, t => { t.agr = o; }); return { say: 'Saved. The division can now enter bills.' }; } };
   },
   ext({ id }) { const a = TT(id).agr; return { title: 'Extend date or guarantee', ok: 'Save extension', body: `<div class="fs">${F('xe', 'Complete by', { t: 'date', v: L.endDate(a), req: 1 })}${F('xg', 'Guarantee expires on', { t: 'date', v: a.pbg?.exp })}${F('xr', 'Order number', { req: 1, w: 1 })}${F('xw', 'Reason', { t: 'area', req: 1, w: 1 })}</div>`, async save() { const e = V('xe'), g = V('xg'), x = { end: e, ref: V('xr'), why: V('xw') }; if (e < a.start) bad('Completion is before the start date.'); await T(id, `Extension ${x.ref}`, t => { (t.agr.ext ||= []).push(x); t.agr.pbg = { ...t.agr.pbg, exp: g }; }); return { say: 'Extension saved' }; } }; },
   close: ({ id }) => reason('Close this file', `${S.bills.some(b => b.tid === id && b.status !== 'Paid') ? '<b class="bad">Some bills are not paid yet.</b> ' : ''}No more bills can be entered after this. Note the release of the performance guarantee.`, 'Close file', async w => { await T(id, 'File closed: ' + w, t => { t.closed = today(); }); return { say: 'File closed' }; }),
@@ -651,7 +684,7 @@ const FORMS = {
         const tot = a.di && Object.keys(a.alloc).length === 1 ? L.used(S.bills, t.id, dv, id) + v.value : 0;
         if (tot > a.di + .5 && !cfm(`Total billing becomes ${inr(tot)}, more than the ${colName('di')} of ${inr(a.di)}. Press Submit again to continue.`)) return bad(cfm.m);
         if (l.amt && v.ld < l.amt && !cfm(`Late work deduction is less than the ${inr(l.amt)} worked out from the agreement. Press Submit again to continue.`)) return bad(cfm.m);
-        const o = { tid: t.id, div: dv, no, date: V('ed2'), type: V('et'), value: v.value, ref: V('em'), workFrom: V('ef'), workTo: V('ew'), je: V('ej'), ws, gstRate: N('eg'), rates: { tds: v.tds, gtds: v.gtds, cess: v.cess, sd: v.sd }, ...c, status: 'Submitted' }, up = await upload($('#eu')); await put('bills', id || uid('v'), x => { if (x.status && x.status !== 'Returned') bad('This bill has already been submitted.'); Object.assign(x, o); x.files = [...(x.files || []), ...up]; log(x, id ? 'Corrected and submitted' : 'Submitted to accounts'); }); return { say: 'Bill sent to accounts', go: `t-${t.id}-run` }; } };
+        const o = { tid: t.id, div: dv, no, date: V('ed2'), type: V('et'), value: v.value, ref: V('em'), workFrom: V('ef'), workTo: V('ew'), je: V('ej'), ws, gstRate: N('eg'), rates: { tds: v.tds, gtds: v.gtds, cess: v.cess, sd: v.sd }, ...c, status: 'Submitted' }, up = await upload($('#eu'), place('Bills', t, { no, date: V('ed2') })); await put('bills', id || uid('v'), x => { if (x.status && x.status !== 'Returned') bad('This bill has already been submitted.'); Object.assign(x, o); x.files = [...(x.files || []), ...up]; log(x, id ? 'Corrected and submitted' : 'Submitted to accounts'); }); return { say: 'Bill sent to accounts', go: `t-${t.id}-run` }; } };
   },
   viewbill({ id }) {
     const b = S.bills.find(x => x.id === id), t = TT(b.tid), n = { tds: 'Income tax TDS', gtds: 'GST TDS', cess: 'Labour cess', sd: 'Security deposit', ld: 'Late work deduction', other: 'Other recovery' }, D = `data-id="${esc(id)}"`;
@@ -660,7 +693,7 @@ const FORMS = {
   },
   card({ id }) { const t = TT(id); return { title: esc(t.agr.no), wide: 1, body: cardHTML(t), extra: (SV ? btn('prncard', 'Print or PDF', '', `data-id="${esc(id)}"`) : '') + `<a class="btn" href="${link(t, 'agr')}">Open full file</a>` + (is('division') && L.stage(t) === 'run' ? btn('bill', 'Enter bill', 'p', `data-tid="${esc(id)}"`) : '') }; },
   addcopy({ id }) { const t = TT(id); return { title: 'Upload agreement copy', note: esc(t.agr.no), ok: 'Upload', body: F('cp', 'Signed agreement or GeM contract', { t: 'file', many: 1, req: 1, h: 'PDF or image, up to 32 MB each' }),
-    async save() { const up = await upload($('#cp')); await T(id, `Agreement copy uploaded: ${up.map(f => f.name).join(', ')}`, x => { x.agr.files = [...(x.agr.files || []), ...up]; }); say('Copy uploaded'); return { next: ['card', { id }] }; } }; },
+    async save() { const up = await upload($('#cp'), place('Agreements', t)); await T(id, `Agreement copy uploaded: ${up.map(f => f.name).join(', ')}`, x => { x.agr.files = [...(x.agr.files || []), ...up]; }); say('Copy uploaded'); return { next: ['card', { id }] }; } }; },
   delbill({ id }) {
     const b = S.bills.find(x => x.id === id), t = TT(b.tid), done = ['Passed', 'Paid'].includes(b.status);
     return reason(`Delete bill ${esc(b.no)}?`, `${esc(t ? win(t) : '')}, work value ${inr(b.value)}, net payable ${inr(b.net)}. ${done ? `<b class="bad">This bill is already ${b.status.toLowerCase()}.</b> ` : ''}It cannot be brought back. The amount returns to the balance, and the deletion stays in the tender’s file history.`, 'Delete bill', async w => {
@@ -676,6 +709,12 @@ const FORMS = {
     if (matchMedia('(display-mode: standalone)').matches) return { title: 'Tender Babu app', note: 'You are already using the installed app. It always opens the newest version.' };
     return { title: 'Download Tender Babu', note: 'It gets its own icon and window, and always opens the newest version.', extra: ask ? btn('install', 'Install now', 'p') : '', body: `<div class="list">${[['Windows computer', 'In Chrome or Edge, press the install icon at the right end of the address bar. In Chrome you can also use the three dots, Cast, save and share, then Install page as app.'], ['Android phone', 'In Chrome, press the three dots, then Add to Home screen, then Install.'], ['iPhone or iPad', 'In Safari, press Share, then Add to Home Screen.']].map(([a, b]) => `<div class="item" style="grid-template-columns:1fr"><b>${a}</b><span class="soft">${b}</span></div>`).join('')}</div>` };
   },
+  drive: () => ({ title: 'Connect Google Drive', ok: 'Connect', note: 'Do this once, on a computer. Use a separate office Google account, not a personal one.', body: `<ol class="steps"><li>Press the button to copy the script. ${btn('drvcopy', 'Copy script', 's p')}</li><li>Log in to the office Google account and open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a>. Remove what is there, paste the script and save.</li><li>Choose <b>start</b> at the top and press <b>Run</b>. Allow what Google asks. If it says the app is not verified, press Advanced, then Go to the project. It is your own script.</li><li>Press <b>Deploy</b>, then <b>New deployment</b>, type <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Press Deploy and copy the web app address.</li></ol>${F('gurl', 'Web app address', { req: 1, w: 1, h: 'It ends with /exec' })}`,
+    async save() { const r = await SV.gd({ action: 'connect', url: V('gurl') }); await SV.load(); render(); return { say: r.daily ? 'Google Drive is connected' : 'Connected. Now choose start in the script and press Run, or the daily check will not work.' }; } }),
+  drvset() { const d = drv(); return { title: 'Google Drive settings', ok: 'Save settings', extra: btn('drvoff', 'Disconnect', 'd'), body: `<div class="fs">${F('gm', 'Months after award', { t: 'number', v: d.months, req: 1, h: 'For bidder papers. Tenders not yet decided are never touched.' })}${F('go2', 'Then bidder papers', { v: d.mode, opts: [['archive', 'Move to Archive folder'], ['trash', 'Delete (30 days in trash)']] })}${F('gh', 'When Drive is 90% full', { v: d.hold ? 'y' : 'n', w: 1, opts: [['n', 'Delete the oldest year of completed agreements, after 30 days’ notice'], ['y', 'Never delete agreements']] })}</div>`, async save() { await SV.gd({ action: 'set', months: N('gm'), mode: V('go2'), hold: V('gh') === 'y' }); await SV.load(); render(); return { say: 'Settings saved' }; } }; },
+  drvhold: () => confirmF('Do not delete agreements?', 'Agreement copies will always stay. When Google Drive is full, new papers will be saved in Supabase until you add space.', 'Do not delete', async () => { await SV.gd({ action: 'set', hold: true }); await SV.load(); render(); return { say: 'Agreements will stay' }; }),
+  drvoff: () => confirmF('Disconnect Google Drive?', 'New papers will be saved in Supabase. Papers already in Drive stay there, but cannot be opened from the app until you connect the same Google account again.', 'Disconnect', async () => { await SV.gd({ action: 'off' }); await SV.load(); render(); return { say: 'Google Drive disconnected' }; }, 1),
+  drvmove() { const l = S.sup; if (!l.length) return { title: 'Nothing to move', note: 'No agreement, bill or tender on the register uses the papers that are left in Supabase.' }; return { title: 'Move older papers to Google Drive', ok: 'Move', note: `${pl(l.length, 'paper')} will move from Supabase. Each one is removed from Supabase only after Drive has the full file. Keep this page open.`, body: '<p id="prog" role="status"></p>', async save() { let n = 0, big = 0; const no = []; for (const f of l) { const e = $('#prog'); if (!e) break; e.textContent = `Moving ${n + big + no.length + 1} of ${l.length}: ${f.name}`; try { (await SV.gd({ action: 'move', id: f.id, name: [f.pre, f.name].filter(Boolean).join(' - '), folder: f.folder })).skip ? big++ : n++; } catch (x) { no.push(x.message); if (no.length > 4) break; } } await SV.load(); render(); if (no.length) bad(`${pl(n, 'paper')} moved, ${no.length} not moved. ${no[0]}`); return { say: `${pl(n, 'paper')} moved${big ? `. ${pl(big, 'paper')} over 25 MB stay in Supabase` : ''}` }; } }; },
   cols: () => ({ title: 'Column names', ok: 'Save names', note: 'These headings show in Running tenders and on each agreement.', body: `<div class="fs">${Object.keys(COL).map(k => F('c_' + k, esc(COL[k]), { v: colName(k), req: 1 })).join('')}</div>`, async save() { const o = {}; for (const k in COL) o[k] = V('c_' + k); await put('cfg', 'cols', x => { Object.assign(x, o); }); return { say: 'Column names saved' }; } }),
   old({ id, m }) {
     const aw = m === 'award';
@@ -692,7 +731,7 @@ const FORMS = {
         if (!dv) bad('Choose the division.'); if (r.amount <= 0) bad('Agreement amount must be more than zero.');
         if (id && r.amount < L.used(S.bills, id)) bad('Amount is less than the bills already entered.'); if (id && dv !== t.divs[0] && S.bills.some(b => b.tid === id)) bad('Bills are entered, so the division cannot be changed.');
         if (S.tenders.some(y => y.id !== id && y.agr && L.key(y.agr.no) === L.key(r.agr))) bad('This agreement is already on the register.');
-        const g = aw ? { gst: a.gst ?? 18, incl: !!a.incl, ldRate: a.ldRate || 0, ldMax: a.ldMax || 0 } : { gst: N('o_gst'), incl: V('o_incl') === 'y', ldRate: a.ldRate || 0, ldMax: a.ldMax || 0 }, up = await upload($('#o_file'));
+        const g = aw ? { gst: a.gst ?? 18, incl: !!a.incl, ldRate: a.ldRate || 0, ldMax: a.ldMax || 0 } : { gst: N('o_gst'), incl: V('o_incl') === 'y', ldRate: a.ldRate || 0, ldMax: a.ldMax || 0 }, up = await upload($('#o_file'), place('Agreements', { divs: [dv] }, { no: r.agr, date: r.date }));
         await putOld(id || oldId(r), r, dv, g, up, id ? 'Previous tender edited' : 'Previous tender added'); return { say: 'Previous tender saved' };
       } };
   },
@@ -744,7 +783,7 @@ async function checkBidders(id) {
   let bi = 0, unread = 0;
   for (const [name, fs] of g) {
     bi++; const docs = [], ups = [];
-    for (let i = 0; i < fs.length; i++) { const at = `Bidder ${bi} of ${g.size}, ${name}: paper ${i + 1} of ${fs.length}`; tell(at); if (fs[i].size > 32 * 1048576) { skip.push(fs[i].name + ' (over 32 MB)'); continue; } const d = await readDoc(fs[i], m => tell(`${at}, ${m}`)); docs.push(d); unread += d.unread; ups.push(await upOne(fs[i])); }
+    for (let i = 0; i < fs.length; i++) { const at = `Bidder ${bi} of ${g.size}, ${name}: paper ${i + 1} of ${fs.length}`; tell(at); if (fs[i].size > 32 * 1048576) { skip.push(fs[i].name + ' (over 32 MB)'); continue; } const d = await readDoc(fs[i], m => tell(`${at}, ${m}`)); docs.push(d); unread += d.unread; ups.push(await upOne(fs[i], place('Bidder papers', TT(id), { firm: name }))); }
     const old = L.bidders(TT(id)).find(b => L.firm(b.name) === L.firm(name)), k = old?.id || uid('b'), missed = docs.some(d => d.unread), gst = Reader.gst(docs);
     await T(id, `${pl(ups.length, 'document')} of ${name} uploaded and checked`, t => {
       if (t.tech?.sent) bad('Evaluation is already with the committee.'); const b = (t.bidders ||= {})[k] ||= { id: k, n: Date.now(), name, marks: {}, files: [] };
@@ -798,13 +837,16 @@ const DO = {
   vshut() { $('#vw').close(); },
   vz({ k }) { if (!viewer.pdf && !viewer.img) return; viewer.z = Math.min(3, Math.max(.5, viewer.z * (k === 'in' ? 1.35 : 1 / 1.35))); viewer.p = 1; drawPaper(); },
   vdl() { DO.dlfile({ id: viewer.id, n: viewer.n }); },
+  async drvcopy() { try { const k = await SV.gd({ action: 'begin' }), r = await fetch('drive-script.txt'); if (!r.ok) bad('Upload drive-script.txt to GitHub first.'); await navigator.clipboard.writeText((await r.text()).replace('__KEY__', k.key).replace('__HOOK__', k.hook)); say('Script copied. Paste it at script.google.com'); } catch (e) { const m = e.user ? e.message : 'The script could not be copied. Click on this page and try again.'; if ($('#err')) $('#err').textContent = m; else say(m); } },
+  async drvfind() { try { const has = (await SV.usage()).ids; S.sup = inSup().filter(f => has.has(f.id)); open('drvmove'); } catch (e) { say(e.user ? e.message : 'The papers could not be listed. Try again.'); } },
+  async drvcheck() { say('Checking Google Drive…'); try { const r = await SV.gd({ action: 'check' }); await SV.load(); render(); say(r.daily ? 'Google Drive is working' : 'Drive works, but the daily check is off. Run start in the script.'); } catch (e) { say(e.user ? e.message : 'Google Drive could not be checked. Try again.'); } },
   async space() { say('Checking the space used…'); try { S.use = await SV.usage(); render(); say('Space checked'); } catch (e) { say(e.user ? e.message : 'Space could not be checked. Try again.'); } },
   async refresh() { const b = $('#rf'); b.classList.add('spin'); try { if (SV) await SV.load(); render(); say('Up to date'); } catch (e) { say(e.user ? e.message : 'Could not refresh. Check your connection.'); } b.classList.remove('spin'); },
   async install() { if (!ask) return; const a = ask; ask = null; shut(); a.prompt(); },
   async dlfile({ id, n }) {
     say('Getting the file…');
     try {
-      if (SV) { const a = document.createElement('a'); a.href = await SV.file(id, n); a.click(); }
+      if (SV) { const a = document.createElement('a'); a.href = URL.createObjectURL(await SV.blob(id)); a.download = n; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
       else await dl.save({ filename: n, data: await (await fetch('/_blob/' + encodeURIComponent(id))).blob() });
       say('Download started');
     } catch (e) { if (e.code !== 'declined') say(e.user ? e.message : 'The file could not be downloaded. Try again.'); }
@@ -852,7 +894,7 @@ async function start(saved) {
   if (SV) {
     document.body.classList.add('sv'); dl = { save: async ({ filename, data }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } };
     if (SV.wrong) { $('#boot').textContent = ''; lock(); $('#lerr').textContent = SV.wrong; $('#lbtn').disabled = true; return; }
-    db = SV.db; assets = { upload: SV.upload }; SV.onout = async m => { await SV.logout(); S.me = null; shut(); lock(); $('#lerr').textContent = m; };
+    db = SV.db; assets = { upload: SV.upload }; SV.note = m => { S.nt = m + ' The paper is saved in Supabase instead.'; }; SV.onout = async m => { await SV.logout(); S.me = null; shut(); lock(); $('#lerr').textContent = m; };
     for (const k in COLS) db.collection(COLS[k]).onSnapshot(s => { S[k] = s.docs.map(d => d.data()); S.ready[k] = 1; if (Object.keys(S.ready).length === Object.keys(COLS).length) { clearTimeout(begin.t); begin.t = setTimeout(() => { if (!SV.me) return; pick(); render(); if (S.me.mc && !form) open('mypw', { first: 1 }); }, 0); } });
     try { if (await SV.open()) await begin(); else lock(); } catch (x) { lock(); $('#lerr').textContent = x.user ? x.message : 'Could not reach the server. Try again.'; }
     return;

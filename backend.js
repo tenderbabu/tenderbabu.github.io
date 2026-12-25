@@ -13,7 +13,7 @@ window.TBServer = (() => {
     try {
       if (!force && last && await rpc('tb_rev_now') === rev) return;
       const x = await rpc('tb_list'); rev = x.rev; api.me = x.me; last = { users: x.users }; for (const d of x.docs) (last[d.k] ||= []).push(d.d);
-      for (const [k, f] of subs) f(snap(last[k] || []));
+      api.drive = (last.settings || []).find(d => d.id === 'drive') || null; for (const [k, f] of subs) f(snap(last[k] || []));
     } finally { busy = null; }
   })();
   const soon = () => { clearTimeout(timer); timer = setTimeout(() => pull(true).catch(() => { }), 500); };
@@ -30,8 +30,9 @@ window.TBServer = (() => {
   };
   const idle = () => { if (last && document.visibilityState === 'visible') pull().catch(e => { if (e.user) api.onout?.(e.message); }); };
   setInterval(idle, 45000); document.addEventListener('visibilitychange', idle);
+  const gd = async b => { const { data, error } = await sb.functions.invoke('tb-drive', { body: b }); if (error) throw say('Google Drive could not be reached. Check that the tb-drive function is deployed in Supabase, with Verify JWT off.'); if (data?.error) throw say(data.error); return data; };
   const api = {
-    me: null, onout: null, db,
+    me: null, onout: null, drive: null, note: null, db,
     async open() { const { data } = await sb.auth.getSession(); return !!data.session; },
     load: () => pull(true),
     async login(id, pw) { const { error } = await sb.auth.signInWithPassword({ email: mail(id), password: pw }); if (error) throw say(error.status === 400 ? 'User ID or password is wrong.' : error.status === 429 ? 'Too many tries. Wait a few minutes.' : 'Could not reach the server. Check your connection.'); },
@@ -39,10 +40,21 @@ window.TBServer = (() => {
     async password(old, pw) { const { data: s } = await sb.auth.getSession(), { error: e } = await sb.auth.signInWithPassword({ email: s.session?.user?.email || mail(api.me.login), password: old }); if (e) throw say('The present password is wrong.'); const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw say(error.message); await rpc('tb_pw_done'); await pull(true); },
     async admin(b) { const { data, error } = await sb.functions.invoke('tb-admin', { body: b }); if (error) throw say('User IDs cannot be created yet. Check that the tb-admin function is deployed in Supabase.'); if (data.error) throw say(data.error); await pull(true); },
     async delbill(id, why) { await rpc('tb_delete_bill', { p_id: id, p_why: why }); await pull(true); },
-    async upload(f) { const ext = (f.name.match(/\.[a-z0-9]{1,5}$/i) || [''])[0].toLowerCase(), id = crypto.randomUUID() + ext, { error } = await sb.storage.from(BUCKET).upload(id, f, { contentType: f.type || 'application/octet-stream' }); if (error) throw say('The file was not uploaded: ' + error.message); return { id }; },
-    async blob(id) { const { data, error } = await sb.storage.from(BUCKET).download(id); if (error) throw say('This file cannot be opened. It may be deleted, or not allowed for your user ID.'); return data; },
-    async usage() { let n = 0, size = 0; for (let o = 0; ; o += 1000) { const { data, error } = await sb.storage.from(BUCKET).list('', { limit: 1000, offset: o }); if (error) throw say('Space could not be checked: ' + error.message); for (const f of data) { n++; size += f.metadata?.size || 0; } if (data.length < 1000) return { n, size }; } },
-    async file(id, name) { const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(id, 120, name ? { download: name } : undefined); if (error) throw say('This file cannot be opened from your user ID.'); return data.signedUrl; }
+    // Papers go to the office Google Drive when it is connected. If Drive does not answer, or the file is large, the paper is kept in Supabase so that nothing is lost.
+    async upload(f, at) {
+      const ext = (f.name.match(/\.[a-z0-9]{1,5}$/i) || [''])[0].toLowerCase(), id = crypto.randomUUID() + ext;
+      if (api.drive?.on && f.size <= 25 * 1048576) {
+        const b = new FormData(); b.append('id', 'g_' + id); b.append('name', [at?.pre, f.name].filter(Boolean).join(' - ')); b.append('folder', JSON.stringify(at?.path || ['Other papers'])); b.append('file', f);
+        try { await gd(b); return { id: 'g_' + id }; } catch (e) { api.note?.(e.message); }
+      }
+      const { error } = await sb.storage.from(BUCKET).upload(id, f, { contentType: f.type || 'application/octet-stream' }); if (error) throw say('The file was not uploaded: ' + error.message); return { id };
+    },
+    gd,
+    async blob(id) {
+      if (!id.startsWith('g_')) { const { data } = await sb.storage.from(BUCKET).download(id); if (data) return data; if (!api.drive?.on) throw say('This file cannot be opened. It may be deleted, or not allowed for your user ID.'); }
+      return gd({ action: 'get', id });      // new papers, and older ones that were moved to Drive
+    },
+    async usage() { let n = 0, size = 0; const ids = new Set(); for (let o = 0; ; o += 1000) { const { data, error } = await sb.storage.from(BUCKET).list('', { limit: 1000, offset: o }); if (error) throw say('Space could not be checked: ' + error.message); for (const f of data) { n++; ids.add(f.name); size += f.metadata?.size || 0; } if (data.length < 1000) return { n, size, ids }; } }
   };
   return api;
 })();

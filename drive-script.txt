@@ -1,0 +1,67 @@
+// Tender Babu: Google Drive script.
+// Copy this from the app (Users > Connect Google Drive > Copy script), so that the two lines below are filled in.
+// Paste it at script.google.com in the office Google account. Do not share this script: the key opens the papers.
+const KEY = '__KEY__';
+const HOOK = '__HOOK__';
+const ROOT = 'Tender Babu papers';
+
+// Choose "start" at the top and press Run once. It makes the folder and the daily check.
+function start() {
+  if (KEY.length < 40 || HOOK.indexOf('https://') !== 0) throw new Error('Copy the script again from the app. The key is missing.');
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'daily') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('daily').timeBased().everyDays(1).atHour(2).create();
+  root_();
+  PropertiesService.getScriptProperties().setProperty('daily', '1');
+  console.log('Ready. Now press Deploy > New deployment > Web app.');
+}
+
+function root_() {
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('root');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* made again below */ } }
+  const f = DriveApp.createFolder(ROOT); p.setProperty('root', f.getId()); return f;
+}
+function folder_(path) {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);      // two uploads together must not make the same folder twice
+  try { let f = root_(); path.forEach(n => { const i = f.getFoldersByName(n); f = i.hasNext() ? i.next() : f.createFolder(n); }); return f; } finally { lock.releaseLock(); }
+}
+// Only files inside the Tender Babu folder can ever be opened, moved or removed.
+function mine_(gid) {
+  const f = DriveApp.getFileById(gid), top = root_().getId(); let p = f.getParents();
+  for (let i = 0; i < 8 && p.hasNext(); i++) { const d = p.next(); if (d.getId() === top) return f; p = d.getParents(); }
+  throw new Error('This file is not in the Tender Babu folder.');
+}
+function move_(list) {
+  const done = []; let arch = null; const t0 = Date.now();
+  list.forEach(x => {
+    if (Date.now() - t0 > 240000) return;       // the rest is done the next day
+    try {
+      const f = mine_(x.gid);
+      if (x.do === 'trash') f.setTrashed(true); else if (x.do === 'archive') f.moveTo(arch = arch || folder_(['Archive'])); else return;
+      done.push({ id: x.id, do: x.do });
+    } catch (e) { console.log(x.id + ': ' + e); }
+  });
+  return done;
+}
+function space_() { return { used: DriveApp.getStorageUsed(), lim: DriveApp.getStorageLimit() }; }
+
+function doPost(e) {
+  let out;
+  try {
+    const b = JSON.parse(e.postData.contents);
+    if (KEY.length < 40 || b.key !== KEY) out = { error: 'The key does not match. Copy the script again from the app.' };
+    else if (b.action === 'ping') { root_(); out = Object.assign({ ok: true, daily: PropertiesService.getScriptProperties().getProperty('daily') === '1' }, space_()); }
+    else if (b.action === 'put') { const f = folder_(b.folder || []).createFile(Utilities.newBlob(Utilities.base64Decode(b.data), b.type, b.name)); out = { id: f.getId(), size: f.getSize() }; }
+    else if (b.action === 'get') out = { data: Utilities.base64Encode(mine_(b.gid).getBlob().getBytes()) };
+    else if (b.action === 'move') out = { list: move_(b.list || []) };
+    else out = { error: 'Unknown action.' };
+  } catch (x) { out = { error: String(x && x.message || x) }; }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Runs by itself every night. The app decides what is due; this only carries it out and reports back.
+function daily() {
+  const call = b => JSON.parse(UrlFetchApp.fetch(HOOK, { method: 'post', contentType: 'application/json', payload: JSON.stringify(Object.assign({ key: KEY }, b)) }).getContentText());
+  const r = call(Object.assign({ action: 'plan' }, space_()));
+  if (r.error) throw new Error(r.error);
+  if (r.list.length) { const d = call({ action: 'done', list: move_(r.list) }); if (d.error) throw new Error(d.error); }
+}
