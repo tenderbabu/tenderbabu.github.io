@@ -12,7 +12,7 @@ const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(
 const pct = n => (n > 0 ? '+' : '') + n.toFixed(2) + '%';
 const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-const S = { tenders: [], bills: [], users: [], divs: [], cfg: [], me: null, ready: {}, q: '', fs: '', fd: '', fy: '', ff: '', fw: '', fp: '', bt: 'run', tt: 'all' };
+const S = { tenders: [], bills: [], users: [], divs: [], cfg: [], me: null, ready: {}, q: '', fs: '', fd: '', fy: '', ff: '', fw: '', fp: '', fb: '', fm: '', rp: 'agr', bt: '', tt: 'all' };
 const SV = window.TBServer || null;
 let db = null, assets = null, dl = null, form = null;
 const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { } } };
@@ -121,6 +121,7 @@ function render() {
   $('#main').innerHTML = (PAGES[r.page] || PAGES.home)(r);
   const rb = $('.rib'), on = rb?.querySelector('[aria-selected=true]');
   if (on) rb.scrollLeft = Math.max(0, on.offsetLeft - rb.offsetLeft - 60); else if (rb && sx) rb.scrollLeft = sx;
+  const rt = $('.rt [aria-selected=true]'); if (rt) rt.parentElement.scrollLeft = Math.max(0, rt.offsetLeft - rt.parentElement.offsetLeft - 60);
   if (gx && $('.gridwrap')) $('.gridwrap').scrollLeft = gx;
   if (keep && (keep === 'q' || FL.includes(keep))) { const e = $('#' + keep); e?.focus(); if (keep === 'q') e?.setSelectionRange(pos, pos); }
 }
@@ -140,8 +141,8 @@ const PAGES = {
   },
 
   tenders() {
-    const q = S.q.toLowerCase(), x = mineT().filter(t => (!S.fs || L.stage(t) === S.fs) && hit(t, t.published) && (!q || [t.title, t.no, t.agr?.no, t.agr?.je, t.agr?.vendor, t.agr?.sap1, t.agr?.sap2, t.portal, ...firmsOf(t)].join(' ').toLowerCase().includes(q)));
-    const tabs = `<div class="row sp"><h1>Tenders</h1><div class="row">${is('tender', 'division') ? btn('imp', 'Upload previous list', S.tt === 'run' || !is('tender') ? 'p' : '') + btn('old', 'Add previous tender', '', 'data-m="award"') : ''}${is('tender') ? btn('tender', 'Add new tender', S.tt === 'run' ? '' : 'p') : ''}</div></div>
+    const x = tList();
+    const tabs = `<div class="row sp"><h1>Tenders</h1><div class="row">${is('tender', 'division') ? btn('imp', 'Upload previous list', S.tt === 'run' || !is('tender') ? 'p' : '') + btn('old', 'Add previous tender', '', 'data-m="award"') : ''}${is('tender') ? btn('tender', 'Add new tender', S.tt === 'run' ? '' : 'p') : ''}${S.tt === 'run' ? (is('tender') ? btn('cols', 'Column names') : '') + (dl ? btn('xl', 'Download Excel', '', 'data-k="agr"') : '') : ''}</div></div>
     <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${S.tt === 'all'}" data-act="ttab" data-k="all">All tenders</button><button type="button" role="tab" aria-selected="${S.tt === 'run'}" data-act="ttab" data-k="run">Awarded tenders</button></div>`;
     if (S.tt === 'run') return tabs + runs(1);
     if (!mineT().length) return tabs + empty('No tenders yet', is('tender', 'division') ? 'Upload your list of tenders already awarded (PDF or Excel), or add one at a time.' : 'Tenders will appear here once the tender cell adds them.');
@@ -151,16 +152,21 @@ const PAGES = {
   },
 
   bills() {
-    const run = S.bt === 'run', add = is('tender', 'division');
-    return `<div class="row sp"><h1>Bills</h1><div class="row">${run ? (add ? btn('imp', 'Upload previous list', 'p') + btn('old', 'Add previous tender') : '') + (is('tender', 'admin') ? btn('cols', 'Column names') : '') + (dl ? btn('csv', 'Download', '', 'data-k="r"') : '') : (is('division') ? btn('pickbill', 'Enter bill', 'p') : '') + (dl ? btn('csv', 'Download', '', 'data-k="b"') : '')}</div></div>
-    <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${run}" data-act="btab" data-k="run">Running tenders</button><button type="button" role="tab" aria-selected="${!run}" data-act="btab" data-k="reg">Bill register</button></div>${run ? runs() : reg()}`;
+    const adm = S.me.role === 'admin', run = !adm && (S.bt || (is('accounts') ? 'reg' : 'run')) === 'run', add = is('tender', 'division');
+    return `<div class="row sp"><h1>Bills</h1><div class="row">${run ? (add ? btn('imp', 'Upload previous list', 'p') + btn('old', 'Add previous tender') : '') : is('division') ? btn('pickbill', 'Enter bill', 'p') : ''}${dl ? btn('xl', 'Download Excel', '', `data-k="${run ? 'agr' : 'bill'}"`) : ''}</div></div>
+    ${adm ? '' : `<div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${run}" data-act="btab" data-k="run">Running tenders</button><button type="button" role="tab" aria-selected="${!run}" data-act="btab" data-k="reg">Bill register</button></div>`}${run ? runs() : reg()}`;
   },
 
   reports() {
-    const ts = mineT(), run = ts.filter(t => t.agr), dv = is('division') ? S.divs.filter(d => d.id === S.me.div) : S.divs;
-    return `<div class="row sp"><h1>Reports</h1><div class="row">${dl ? btn('csv', 'Download tender register', '', 'data-k="t"') + btn('csv', 'Download bill register', '', 'data-k="b"') : ''}</div></div>
-    <section class="stack-y"><h2>Division-wise agreements and billing</h2><table class="stack"><thead><tr><th>Division</th><th class="r">Agreements</th><th class="r">Agreement value</th><th class="r">Billed</th><th class="r">Balance</th></tr></thead><tbody>${dv.map(d => { const a = run.filter(t => d.id in t.agr.alloc), v = a.reduce((s, t) => s + t.agr.alloc[d.id], 0), u = a.reduce((s, t) => s + L.used(S.bills, t.id, d.id), 0); return `<tr><td><b>${esc(d.name)}</b></td><td class="r num">${a.length}</td><td class="r num">${inr(v)}</td><td class="r num">${inr(u)}</td><td class="r num">${inr(v - u)}</td></tr>`; }).join('')}</tbody></table></section>
-    ${is('division') ? '' : `<section class="stack-y"><h2>Bidder history</h2><p class="soft">How each firm has fared across the tenders on this register.</p>${firms()}</section>`}`;
+    if (!rTabs().some(([k]) => k === S.rp)) S.rp = 'agr';
+    const k = S.rp, b = RB(k), R = report(k), F = { ...RF[b], st: b === 'bill' ? ['Status', 'All bills', Object.keys(STC).map(x => [x, x])] : ['Stage', 'All stages', [...L.STAGES, ['cancel', 'Cancelled']]] };
+    const list = b === 'bill' ? mineB() : b === 'ten' ? mineT() : agrs(), top = R.chart ? [...R.rows].sort((x, y) => y[2] - x[2]).slice(0, 10) : [], mx = Math.max(...top.map(r => r[2]), 1);
+    return `<div class="row sp"><h1>Reports</h1><div class="row">${repBtns(k)}</div></div>
+    <div class="tabs rt" role="tablist" aria-label="Reports">${rTabs().map(([x, l]) => `<button type="button" role="tab" aria-selected="${x === k}" data-act="rtab" data-k="${x}">${l}</button>`).join('')}</div>
+    ${bar(list, b === 'bill' ? x => x.date : b === 'ten' ? t => t.published : t => t.agr.date, F, 'Tender, firm, JE, PO or DI')}
+    <section class="stack-y"><div class="row sp"><h2>${repName(k)}</h2><span class="soft">${pl(R.rows.length, 'record')}. Year and month are by ${{ bill: 'bill', ten: 'published', agr: 'agreement' }[b]} date.</span></div>
+    ${top.length ? `<div>${top.map(r => `<div class="cb"><span>${esc(r[0])}</span><span class="bar"><i style="width:${r[2] / mx * 100}%;background:#d9c7ab"></i><i class="ov" style="width:${r[3] / mx * 100}%"></i></span><b class="num">${lak(r[3])} of ${lak(r[2])}</b></div>`).join('')}<p class="lg"><span><i style="background:#c2410c"></i>Billed</span><span><i style="background:#d9c7ab"></i>Agreement value</span></p></div>` : ''}
+    ${R.rows.length ? `<div class="scroll rep gridwrap">${tableHTML(R)}</div>` : '<p class="soft">Nothing matches these filters. Clear them to see all.</p>'}</section>`;
   },
 
   users() {
@@ -184,15 +190,95 @@ const PAGES = {
     ${is('division') ? '' : `<div class="row sm"><a href="${link(t, 'papers')}">Evaluation papers and award letter</a><a href="${link(t, 'log')}">File history</a>${is('tender') && !t.agr && s !== 'cancel' ? btn('cancel', 'Cancel tender', 'd s', `data-id="${esc(t.id)}"`) : ''}</div>`}`;
   }
 };
-const FL = ['fs', 'fd', 'fy', 'ff', 'fw', 'fp'];
+const FL = ['fs', 'fd', 'fy', 'fm', 'ff', 'fw', 'fp', 'fb'];
+const left = t => share(t) - doneOf(t) > .5;
 const clearF = () => { S.q = ''; for (const k of FL) S[k] = ''; };
 const firmsOf = t => is('division') || L.stage(t) === 'run' || L.stage(t) === 'closed' ? [win(t)].filter(Boolean) : L.bidders(t).map(b => b.name);
 const shopsOf = t => [...new Set([...L.shops(t.title), ...S.bills.filter(b => b.tid === t.id && b.ws).map(b => b.ws)])];
 const pcOf = t => share(t) ? doneOf(t) / share(t) * 100 : 0;
-const hit = (t, d) => (!S.fd || is('division') || t.divs.includes(S.fd)) && (!S.fy || L.fy(d) === S.fy) && (!S.ff || firmsOf(t).some(n => L.firm(n) === S.ff)) && (!S.fp || (t.agr && L.band(pcOf(t)) === S.fp));
+const hit = (t, d) => (!S.fm || d.slice(0, 7) === S.fm) && (!S.fb || (t.agr && left(t) === (S.fb === 'y'))) && (!S.fd || is('division') || t.divs.includes(S.fd)) && (!S.fy || L.fy(d) === S.fy) && (!S.ff || firmsOf(t).some(n => L.firm(n) === S.ff)) && (!S.fp || (t.agr && L.band(pcOf(t)) === S.fp));
 const running = () => mineT().filter(t => L.stage(t) === 'run');
-const runList = () => { const q = S.q.toLowerCase(); return running().filter(t => hit(t, t.agr.date) && (!S.fw || shopsOf(t).includes(S.fw)) && (!q || [t.no, t.title, t.agr.no, win(t), t.agr.vendor, t.agr.sap1, t.agr.sap2, t.agr.je].join(' ').toLowerCase().includes(q))).sort((a, b) => a.agr.date.localeCompare(b.agr.date) || (parseInt(a.agr.no) || 0) - (parseInt(b.agr.no) || 0) || a.id.localeCompare(b.id)); };
-const regList = () => { const q = S.q.toLowerCase(); return mineB().filter(b => { const t = S.tenders.find(x => x.id === b.tid); return t && (!S.fd || is('division') || b.div === S.fd) && (!S.fy || L.fy(b.date) === S.fy) && (!S.ff || L.firm(win(t)) === S.ff) && (!S.fw || b.ws === S.fw) && (!S.fp || L.band(pcOf(t)) === S.fp) && (!S.fs || b.status === S.fs) && (!q || [b.no, b.je, b.ws, b.ref, t.title, t.no, t.agr?.no, win(t), t.agr?.sap1, t.agr?.sap2].join(' ').toLowerCase().includes(q)); }); };
+const aFilter = list => { const q = S.q.toLowerCase(); return list.filter(t => hit(t, t.agr.date) && (!S.fw || shopsOf(t).includes(S.fw)) && (!q || [t.no, t.title, t.agr.no, win(t), t.agr.vendor, t.agr.sap1, t.agr.sap2, t.agr.je].join(' ').toLowerCase().includes(q))).sort((a, b) => a.agr.date.localeCompare(b.agr.date) || (parseInt(a.agr.no) || 0) - (parseInt(b.agr.no) || 0) || a.id.localeCompare(b.id)); };
+const tList = () => { const q = S.q.toLowerCase(); return mineT().filter(t => (!S.fs || L.stage(t) === S.fs) && hit(t, t.published) && (!q || [t.title, t.no, t.agr?.no, t.agr?.je, t.agr?.vendor, t.agr?.sap1, t.agr?.sap2, t.portal, ...firmsOf(t)].join(' ').toLowerCase().includes(q))); };
+const regList = () => { const q = S.q.toLowerCase(); return mineB().filter(b => { const t = S.tenders.find(x => x.id === b.tid); return t && (!S.fd || is('division') || b.div === S.fd) && (!S.fy || L.fy(b.date) === S.fy) && (!S.fm || b.date.slice(0, 7) === S.fm) && (!S.fb || left(t) === (S.fb === 'y')) && (!S.ff || L.firm(win(t)) === S.ff) && (!S.fw || b.ws === S.fw) && (!S.fp || L.band(pcOf(t)) === S.fp) && (!S.fs || b.status === S.fs) && (!q || [b.no, b.je, b.ws, b.ref, t.title, t.no, t.agr?.no, win(t), t.agr?.sap1, t.agr?.sap2].join(' ').toLowerCase().includes(q)); }); };
+/* ---------- agreement card ---------- */
+const lak = n => Math.abs(n) >= 1e5 ? big(n) : inr(n);
+function cardHTML(t) {
+  const a = t.agr, v = share(t), bs = mineB().filter(b => b.tid === t.id).sort((x, y) => x.date.localeCompare(y.date)), ok = bs.filter(b => b.status !== 'Returned'), u = ok.reduce((s, b) => s + b.value, 0), paid = ok.filter(b => b.status === 'Paid').reduce((s, b) => s + b.value, 0), pend = u - paid, p = v ? Math.min(100, u / v * 100) : 0, pp = v ? Math.min(100, paid / v * 100) : 0, C = 2 * Math.PI * 52;
+  const ring = (pc, col) => pc > 0 ? `<circle cx="70" cy="70" r="52" fill="none" stroke="${col}" stroke-width="20" stroke-dasharray="${(C * pc / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 70 70)"/>` : '';
+  const max = Math.max(v, a.di || 0, u, 1), line = (l, n, col) => `<div class="cb"><span>${l}</span><span class="bar"><i style="width:${Math.min(100, n / max * 100)}%;background:${col}"></i></span><b class="num">${inr(n)}</b></div>`;
+  const top = Math.max(...bs.map(b => b.value), 1), sc = { Submitted: '#d99a1c', Returned: '#c0392b', Passed: '#3b5bdb', Paid: '#15803d' };
+  const F2 = [[colName('no'), t.no], ['Date', dt(a.date)], ['Division', t.divs.map(divName).join(', ')], ['Workshop', shopsOf(t).join(', ') || 'Not entered'], [colName('vendor'), a.vendor || 'Not given'], [colName('sap1'), a.sap1 || 'Not given'], [colName('sap2'), a.sap2 || 'Not given'], ['JE', a.je || [...new Set(bs.map(b => b.je).filter(Boolean))].join(', ') || 'Not entered']];
+  if (!t.old && L.endDate(a)) F2.push(['Complete by', dt(L.endDate(a))]);
+  return `<p class="ct"><b>${esc(win(t))}</b><br>${esc(t.title)}</p>
+  <div class="cg"><div class="dn"><svg viewBox="0 0 140 140" role="img" aria-label="${p.toFixed(0)} percent of the agreement value is billed"><circle cx="70" cy="70" r="52" fill="none" stroke="#e6d9c5" stroke-width="20"/>${ring(p, '#d96a10')}${ring(pp, '#15803d')}<text x="70" y="70" text-anchor="middle" font-size="27" font-weight="800" fill="#2a2118">${p > 0 && p < 1 ? p.toFixed(1) : p.toFixed(0)}%</text><text x="70" y="88" text-anchor="middle" font-size="12.500" font-weight="700" fill="#6b5a48">completed</text></svg></div>
+  <div class="cbs">${line('Agreement', v, '#8b7a63')}${a.di ? line('DI amount', a.di, '#3b5bdb') : ''}${line('Billed', u, '#d96a10')}${line('Paid', paid, '#15803d')}${line('Balance', Math.max(0, v - u), '#bfae95')}</div></div>
+  <p class="lg"><span><i style="background:#15803d"></i>Paid ${lak(paid)}</span><span><i style="background:#d96a10"></i>Billed, not paid ${lak(pend)}</span><span><i style="background:#e6d9c5"></i>Remaining ${lak(Math.max(0, v - u))}</span></p>
+  <dl class="box">${F2.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl>
+  <h3>Bill-wise progress</h3>${bs.length ? `<div>${bs.map(b => `<div class="cb cw"><span><b>${esc(b.no)}</b><br><span class="soft sm">${b.workFrom ? period(b.workFrom, b.workTo) : dt(b.date)}</span></span><span class="bar"><i style="width:${b.value / top * 100}%;background:${sc[b.status]}"></i></span><span class="r"><b class="num">${inr(b.value)}</b><br><span class="sm" style="color:${sc[b.status] === '#d99a1c' ? '#805000' : sc[b.status]};font-weight:700">${b.status}</span></span></div>`).join('')}</div>` : '<p class="soft">No bill is entered yet, so work progress is 0%.</p>'}`;
+}
+
+/* ---------- reports ---------- */
+const agrs = () => mineT().filter(t => t.agr && !t.cancel);
+const RT = [['agr', 'Agreements'], ['bill', 'Bills'], ['firm', 'Firm-wise'], ['div', 'Division-wise'], ['ws', 'Workshop-wise'], ['je', 'JE-wise'], ['fy', 'Year-wise'], ['ded', 'Deductions'], ['pend', 'Pending bills'], ['ten', 'Tender status'], ['bid', 'Bidder history']];
+const rTabs = () => RT.filter(([k]) => !(is('division') && ['div', 'bid'].includes(k)));
+// Every report is one set of columns and rows. Screen, Excel and print are all made from it, so they always match.
+// Column types: t text, d date, m rupees, n count, p percent.
+function report(k) {
+  const T1 = b => TT(b.tid), sum = (a, f) => a.reduce((s, x) => s + f(x), 0), A = () => aFilter(agrs()), B = () => regList();
+  const by = (list, key) => { const m = new Map(); for (const x of list) for (const g of [].concat(key(x))) { if (!m.has(g)) m.set(g, []); m.get(g).push(x); } return [...m].sort((a, b) => String(a[0]).localeCompare(String(b[0]))); };
+  const G = ts => { const v = sum(ts, share), u = sum(ts, doneOf); return [ts.length, v, u, v - u, v ? u / v * 100 : 0]; }, GC = [['Agreements', 'n'], ['Agreement value', 'm'], ['Billed', 'm'], ['Balance', 'm'], ['Work completed', 'p', [3, 2]]];
+  const H = bs => { const x = bs.filter(b => b.status !== 'Returned'); return [bs.length, sum(x, b => b.value), sum(x, b => b.net), sum(x.filter(b => b.status === 'Paid'), b => b.net), sum(x.filter(b => b.status !== 'Paid'), b => b.net)]; }, HC = [['Bills', 'n'], ['Work value', 'm'], ['Net payable', 'm'], ['Paid', 'm'], ['Payment pending', 'm']];
+  const firmName = {}; for (const t of S.tenders) for (const b of L.bidders(t)) firmName[L.firm(b.name)] ||= b.name;
+  switch (k) {
+    case 'agr': return { cols: [['Tender no.', 't', 16], ['Agreement / GeM contract', 't', 26], ['Date', 'd'], ['Firm', 't', 24], ['Vendor code', 't', 13], [colName('sap1'), 't', 13], [colName('sap2'), 't', 13], ['Name of work', 't', 46], ['Division', 't', 16], ['Workshop', 't', 14], ['Agreement value', 'm'], ['DI amount', 'm'], ['Billed', 'm'], ['Balance', 'm'], ['Work completed', 'p', [12, 10]]], rows: A().map(t => [t.no, t.agr.no, t.agr.date, win(t), t.agr.vendor || '', t.agr.sap1 || '', t.agr.sap2 || '', t.title, t.divs.map(divName).join(', '), shopsOf(t).join(', '), share(t), t.agr.di || 0, doneOf(t), share(t) - doneOf(t), pcOf(t)]) };
+    case 'bill': return { cols: [['Bill no.', 't', 12], ['Bill date', 'd'], ['Type', 't', 13], ['Firm', 't', 24], ['Agreement / GeM contract', 't', 26], [colName('sap1'), 't', 13], [colName('sap2'), 't', 13], ['Division', 't', 16], ['Workshop', 't', 13], ['JE', 't', 18], ['Period from', 'd'], ['Period to', 'd'], ['Work value', 'm'], ['GST', 'm'], ['Deductions', 'm'], ['Net payable', 'm'], ['Status', 't', 11], ['Payment reference', 't', 18]], rows: B().map(b => { const t = T1(b); return [b.no, b.date, b.type, win(t), t.agr?.no || '', t.agr?.sap1 || '', t.agr?.sap2 || '', divName(b.div), b.ws || '', b.je || '', b.workFrom || '', b.workTo || '', b.value, b.gst, b.deds, b.net, b.status, b.pay ? `${b.pay.ref}, ${dt(b.pay.date)}` : '']; }) };
+    case 'firm': return { cols: [['Firm', 't', 34], ...GC], rows: by(A(), t => L.firm(win(t))).map(([f, x]) => [firmName[f] || f, ...G(x)]), chart: 1 };
+    case 'div': return { cols: [['Division', 't', 28], ...GC], rows: S.divs.filter(d => !S.fd || d.id === S.fd).map(d => { const x = A().filter(t => d.id in t.agr.alloc), v = sum(x, t => t.agr.alloc[d.id]), u = sum(x, t => L.used(S.bills, t.id, d.id)); return [d.name, x.length, v, u, v - u, v ? u / v * 100 : 0]; }), chart: 1 };
+    case 'fy': return { cols: [['Financial year', 't', 18], ...GC], rows: by(A(), t => L.fy(t.agr.date)).map(([y, x]) => [y, ...G(x)]), chart: 1 };
+    case 'ws': return { cols: [['Workshop', 't', 24], ...HC], rows: by(B(), b => b.ws || 'Not entered').map(([w, x]) => [w, ...H(x)]) };
+    case 'je': return { cols: [['JE name', 't', 26], ...HC], rows: by(B(), b => b.je || 'Not entered').map(([w, x]) => [w, ...H(x)]) };
+    case 'ded': return { cols: [['Bill no.', 't', 12], ['Bill date', 'd'], ['Firm', 't', 26], ['Division', 't', 16], ['Workshop', 't', 13], ['Value before GST', 'm'], ['Income tax TDS', 'm'], ['GST TDS', 'm'], ['Labour cess', 'm'], ['Security deposit', 'm'], ['Late work', 'm'], ['Other', 'm'], ['Total deductions', 'm'], ['Status', 't', 11]], rows: B().filter(b => b.status !== 'Returned').map(b => [b.no, b.date, win(T1(b)), divName(b.div), b.ws || '', b.base, b.ded.tds, b.ded.gtds, b.ded.cess, b.ded.sd, b.ded.ld, b.ded.other, b.deds, b.status]) };
+    case 'pend': return { cols: [['Bill no.', 't', 12], ['Bill date', 'd'], ['Firm', 't', 26], ['Division', 't', 16], ['Workshop', 't', 13], ['JE', 't', 18], ['Net payable', 'm'], ['With', 't', 24], ['Days since bill date', 'x', 12]], rows: B().filter(b => b.status !== 'Paid').map(b => [b.no, b.date, win(T1(b)), divName(b.div), b.ws || '', b.je || '', b.net, { Submitted: 'Accounts, for checking', Returned: 'Division, for correction', Passed: 'Accounts, for payment' }[b.status], Math.max(0, L.days(b.date, today()))]).sort((a, b) => b[8] - a[8]) };
+    case 'ten': return { cols: [['Tender no.', 't', 20], ['Portal', 't', 11], ['Name of work', 't', 50], ['Division', 't', 18], ['Published', 'd'], ['Stage', 't', 16], ['Contractor', 't', 26], ['Estimate', 'm'], ['Contract price', 'm']], rows: tList().map(t => [t.no, t.portal, t.title, t.divs.map(divName).join(', '), t.published, stName(t), t.agr || !is('division') ? win(t) : '', t.estimate || 0, t.agr?.amount || t.award?.amount || 0]) };
+    case 'bid': { const m = {}; for (const t of tList()) for (const b of L.bidders(t)) { const f = m[L.firm(b.name)] ||= [firmName[L.firm(b.name)], 0, 0, 0, 0]; if (S.ff && L.firm(b.name) !== S.ff) continue; f[1]++; if (t.tech?.final && L.verdict(t, b).state === 'out') f[2]++; if (t.award?.bid === b.id) { f[3]++; f[4] += t.award.amount; } } return { cols: [['Firm', 't', 34], ['Bids', 'n'], ['Not qualified', 'n'], ['Awards', 'n'], ['Awarded value', 'm']], rows: Object.values(m).filter(f => f[1]).sort((a, b) => b[4] - a[4]) }; }
+  }
+}
+const RB = k => ['bill', 'ws', 'je', 'ded', 'pend'].includes(k) ? 'bill' : ['ten', 'bid'].includes(k) ? 'ten' : 'agr';
+const RF = { agr: { f: ['fy', 'fm', 'ff', 'fd', 'fw', 'fp', 'fb'] }, bill: { f: ['fs', 'fy', 'fm', 'ff', 'fd', 'fw', 'fp', 'fb'] }, ten: { f: ['fs', 'fy', 'fm', 'ff', 'fd'] } };
+const total = R => { const a = R.cols.map((c, i) => 'mn'.includes(c[1]) ? R.rows.reduce((s, r) => s + (r[i] || 0), 0) : null); return a.map((x, i) => { const c = R.cols[i]; return c[1] === 'p' ? (a[c[2][1]] ? a[c[2][0]] / a[c[2][1]] * 100 : 0) : x; }); };   // a percent column names its two amount columns
+const cellTx = (x, y) => y === 'm' ? inr(x) : y === 'p' ? x.toFixed(1) + '%' : y === 'd' ? (x ? dt(x) : '') : String(x ?? '');
+const num9 = y => 'mnpx'.includes(y);
+function tableHTML(R, print) {
+  const t = total(R);
+  return `<table class="${print ? '' : 'stack'}"><thead><tr><th class="r">S. no.</th>${R.cols.map(c => `<th class="${num9(c[1]) ? 'r' : ''}">${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${R.rows.map((r, i) => `<tr><td class="r">${i + 1}</td>${r.map((x, j) => { const y = R.cols[j][1]; return `<td class="${num9(y) ? 'r num' : y === 'd' ? 'num' : ''}">${y === 'p' && !print ? `<b>${cellTx(x, y)}</b><span class="bar"><i style="width:${Math.min(100, x)}%"></i></span>` : esc(cellTx(x, y))}</td>`; }).join('')}</tr>`).join('')}</tbody><tfoot><tr><td></td>${t.map((x, i) => `<td class="${num9(R.cols[i][1]) ? 'r num' : ''}">${i ? x == null ? '' : esc(cellTx(x, R.cols[i][1])) : 'Total'}</td>`).join('')}</tr></tfoot></table>`;
+}
+function filterText() {
+  const o = []; if (S.q) o.push('Search: ' + S.q);
+  document.querySelectorAll('.flt select').forEach(e => { if (e.value) o.push(`${e.labels[0].textContent}: ${e.selectedOptions[0].textContent}`); });
+  if (is('division')) o.unshift('Division: ' + divName(S.me.div)); return o.join('; ') || 'All records';
+}
+const now9 = () => when(new Date().toISOString());
+const repName = k => ({ agr: 'Agreement register', bill: 'Bill register', firm: 'Firm-wise report', div: 'Division-wise report', ws: 'Workshop-wise bills', je: 'JE-wise bills', fy: 'Year-wise report', ded: 'Deductions report', pend: 'Pending bills', ten: 'Tender status report', bid: 'Bidder history' })[k];
+const repBtns = k => (dl ? btn('xl', 'Download Excel', 'p', `data-k="${k}"`) : '') + (SV ? btn('prn', 'Print or PDF', '', `data-k="${k}"`) : '');
+async function excel(k) {
+  const X = await lib('ExcelJS', 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js'), R = report(k), wb = new X.Workbook(), n = R.cols.length + 1;
+  const ws = wb.addWorksheet(repName(k).slice(0, 31), { views: [{ state: 'frozen', ySplit: 4 }], pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4', margins: { left: .3, right: .3, top: .4, bottom: .4, header: .2, footer: .2 } } });
+  const INR = '[>=10000000]##\\,##\\,##\\,##0.00;[>=100000]##\\,##\\,##0.00;##,##0.00', E = { style: 'thin', color: { argb: 'FF8A8A8A' } }, bd = { top: E, left: E, bottom: E, right: E }, fill = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: c } });
+  [[repName(k), 16], [filterText(), 11], [`Tender Babu, prepared on ${now9()}`, 10]].forEach(([v, s], i) => { ws.mergeCells(i + 1, 1, i + 1, n); const c = ws.getCell(i + 1, 1); c.value = v; c.font = { bold: !i, size: s }; });
+  ws.columns = [{ width: 7 }, ...R.cols.map(c => ({ width: { m: 17, n: 13, p: 12, d: 13 }[c[1]] || c[2] || 16 }))];
+  const wrap = i => i && R.cols[i - 1][1] === 't';
+  const put9 = (vals, row, st) => vals.forEach((v, i) => { const c = ws.getCell(row, i + 1), y = i ? R.cols[i - 1][1] : 'n'; if (y === 'd' && v && row > 4) { const [a, b, d] = L.ymd(v); c.value = new Date(Date.UTC(a, b, d)); c.numFmt = 'dd.mm.yyyy'; } else if (y === 'p' && typeof v === 'number') { c.value = v / 100; c.numFmt = '0.0%'; } else { c.value = v === '' || v == null ? null : v; if (y === 'm') c.numFmt = INR; } c.border = bd; c.alignment = { vertical: 'top', wrapText: !!wrap(i) || row === 4, horizontal: row === 4 ? 'center' : num9(y) ? 'right' : 'left' }; st?.(c); });
+  put9(['S. no.', ...R.cols.map(c => c[0])], 4, c => { c.font = { bold: true }; c.fill = fill('FFE4EAF9'); });
+  R.rows.forEach((r, i) => put9([i + 1, ...r], i + 5));
+  put9(['', ...total(R).map((x, i) => i ? x : 'Total')], R.rows.length + 5, c => { c.font = { bold: true }; c.fill = fill('FFD9E2FB'); });
+  if (R.rows.length) ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + R.rows.length, column: n } };
+  await dl.save({ filename: `${repName(k).replace(/ /g, '-')}-${today().split('-').reverse().join('-')}.xlsx`, data: await wb.xlsx.writeBuffer() });
+}
+function printOut(html, cls) {
+  let e = $('#pr'); if (!e) { e = document.createElement('div'); e.id = 'pr'; document.body.append(e); }
+  e.className = cls; e.innerHTML = html; const t = document.title; document.title = `Tender-Babu-${cls === 'card' ? 'agreement' : repName(S.rp).replace(/ /g, '-')}`; window.print(); document.title = t;
+}
 function bar(list, date, keys, ph) {
   const uniq = a => [...new Set(a)].sort((x, y) => String(x).localeCompare(String(y)));
   const sel = (k, l, all, o) => `<div class="f"><label for="${k}">${l}</label><select id="${k}"><option value="">${all}</option>${o.map(([v, n]) => `<option value="${esc(v)}" ${S[k] === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
@@ -200,6 +286,8 @@ function bar(list, date, keys, ph) {
   const O = {
     fs: () => keys.st ? sel('fs', keys.st[0], keys.st[1], keys.st[2]) : '',
     fy: () => sel('fy', 'Financial year', 'All years', uniq(list.map(date).filter(Boolean).map(L.fy)).reverse().map(y => [y, y])),
+    fm: () => sel('fm', 'Month', 'All months', uniq(list.map(date).filter(Boolean).map(d => d.slice(0, 7))).reverse().map(m => [m, new Date(m + '-15').toLocaleString('en-IN', { month: 'short', year: 'numeric' })])),
+    fb: () => sel('fb', 'Value remaining', 'All agreements', [['y', 'Running (value remaining)'], ['n', 'Completed (fully billed)']]),
     ff: () => sel('ff', 'Firm', 'All firms', Object.entries(names).sort((a, b) => L.firm(a[1]).localeCompare(L.firm(b[1])))),
     fd: () => is('division') ? '' : sel('fd', 'Division', 'All divisions', S.divs.map(d => [d.id, d.name])),
     fw: () => sel('fw', 'Workshop', 'All workshops', uniq(list.flatMap(t => t.tid ? [t.ws].filter(Boolean) : shopsOf(t))).map(w => [w, w])),
@@ -210,16 +298,16 @@ function bar(list, date, keys, ph) {
 const share = t => is('division') ? t.agr.alloc[S.me.div] || 0 : t.agr.amount;
 const doneOf = t => L.used(S.bills, t.id, is('division') ? S.me.div : null);
 function runs(award) {
-  const x = runList(), by = {}; for (const t of x) (by[L.fy(t.agr.date)] ||= []).push(t);
+  const x = aFilter(award ? agrs() : running()), by = {}; for (const t of x) (by[L.fy(t.agr.date)] ||= []).push(t);
   const sum = f => x.reduce((s, t) => s + f(t), 0), C = k => esc(colName(k));
-  return `${bar(running(), t => t.agr.date, { f: award ? ['fy', 'ff', 'fd', 'fp'] : ['fy', 'ff', 'fd', 'fw', 'fp'] }, 'Tender, GeM contract, firm, JE, code')}
+  return `${bar(award ? agrs() : running(), t => t.agr.date, { f: ['fy', 'ff', 'fd', 'fw', 'fb', 'fp'] }, 'Tender, GeM contract, firm, JE, code')}
   ${x.length ? `<div class="scroll runs gridwrap"><table class="stack"><thead><tr><th>${C('no')}</th><th>${C('agr')}</th><th>${C('date')}</th><th class="r">${C('amount')}</th><th class="r">${C('di')}</th><th>${C('firm')}</th><th>${C('vendor')}</th><th>${C('sap1')}</th><th>${C('sap2')}</th><th>${C('work')}</th>${award ? '' : '<th>JE name</th>'}<th>Work completed</th><th class="r">Billed</th><th class="r">Balance</th></tr></thead><tbody>
-  ${Object.keys(by).sort().reverse().map(y => `<tr class="fy"><td colspan="${award ? 13 : 14}">${y}</td></tr>` + by[y].map(t => { const a = t.agr, u = doneOf(t); return `<tr><td>${esc(t.no)}</td><td class="ag"><a href="${link(t, 'run')}"><b>${esc(a.no)}</b></a><span class="row" style="margin-top:6px">${is('division') && !award ? btn('bill', 'Enter bill', 's p', `data-tid="${esc(t.id)}"`) : ''}${is('tender', 'division') ? btn('old', 'Edit', 's', `data-id="${esc(t.id)}"${award ? ' data-m="award"' : ''}`) : ''}</span></td><td class="num">${dt(a.date)}</td><td class="r num"><b>${inr(a.amount)}</b></td><td class="r num">${a.di ? inr(a.di) : '<span class="soft">Not given</span>'}</td><td>${esc(win(t))}</td><td>${esc(a.vendor || '')}</td><td>${esc(a.sap1 || '')}</td><td>${esc(a.sap2 || '')}</td><td class="wk">${esc(t.title)}${shopsOf(t).length ? `<br><span class="soft sm">Workshop: ${esc(shopsOf(t).join(', '))}</span>` : ''}</td>${award ? '' : `<td class="pd">${a.je ? esc(a.je) : '<span class="wn">Not entered</span>'}</td>`}<td class="pc"><b class="num">${pcOf(t).toFixed(0)}%</b><span class="bar"><i style="width:${Math.min(100, pcOf(t))}%"></i></span></td><td class="r num">${inr(u)}</td><td class="r num"><b>${inr(share(t) - u)}</b></td></tr>`; }).join('')).join('')}</tbody>
+  ${Object.keys(by).sort().reverse().map(y => `<tr class="fy"><td colspan="${award ? 13 : 14}">${y}</td></tr>` + by[y].map(t => { const a = t.agr, u = doneOf(t); return `<tr><td>${esc(t.no)}</td><td class="ag"><button type="button" class="lnk" data-act="card" data-id="${esc(t.id)}"><b>${esc(a.no)}</b></button><span class="row" style="margin-top:6px">${is('division') && !award ? btn('bill', 'Enter bill', 's p', `data-tid="${esc(t.id)}"`) : ''}${is('tender', 'division') && L.stage(t) === 'run' ? btn('old', 'Edit', 's', `data-id="${esc(t.id)}"${award ? ' data-m="award"' : ''}`) : ''}</span></td><td class="num">${dt(a.date)}</td><td class="r num"><b>${inr(a.amount)}</b></td><td class="r num">${a.di ? inr(a.di) : '<span class="soft">Not given</span>'}</td><td>${esc(win(t))}</td><td>${esc(a.vendor || '')}</td><td>${esc(a.sap1 || '')}</td><td>${esc(a.sap2 || '')}</td><td class="wk">${esc(t.title)}${shopsOf(t).length ? `<br><span class="soft sm">Workshop: ${esc(shopsOf(t).join(', '))}</span>` : ''}</td>${award ? '' : `<td class="pd">${a.je ? esc(a.je) : '<span class="wn">Not entered</span>'}</td>`}<td class="pc"><b class="num">${pcOf(t).toFixed(0)}%</b><span class="bar"><i style="width:${Math.min(100, pcOf(t))}%"></i></span></td><td class="r num">${inr(u)}</td><td class="r num"><b>${inr(share(t) - u)}</b></td></tr>`; }).join('')).join('')}</tbody>
   <tfoot><tr><td colspan="3">Total, ${pl(x.length, 'agreement')}</td><td class="r num">${inr(sum(t => t.agr.amount))}</td><td class="r num">${inr(sum(t => t.agr.di || 0))}</td><td colspan="${award ? 6 : 7}"></td><td class="r num">${inr(sum(doneOf))}</td><td class="r num">${inr(sum(t => share(t) - doneOf(t)))}</td></tr></tfoot></table></div>` : empty('No running tender here', S.q || FL.some(k => S[k]) ? 'Nothing matches these filters. Clear them to see all.' : 'Upload your previous list as PDF or Excel, or add one agreement at a time.')}`;
 }
 function reg() {
   const x = regList(), sum = s => x.filter(b => s.includes(b.status)).reduce((a, b) => a + b.net, 0);
-  return `${bar(mineB(), b => b.date, { f: ['fs', 'fy', 'ff', 'fd', 'fw', 'fp'], st: ['Status', 'All bills', Object.keys(STC).map(k => [k, k])] }, 'Bill, firm, JE, PO or DI number')}<dl class="box"><div><dt>With accounts for checking</dt><dd style="font-size:26px">${big(sum(['Submitted']))}</dd></div><div><dt>Passed, payment due</dt><dd style="font-size:26px">${big(sum(['Passed']))}</dd></div><div><dt>Paid</dt><dd style="font-size:26px">${big(sum(['Paid']))}</dd></div></dl>${x.length ? billTable(x, true) : `<p class="soft">${mineB().length ? 'No bill matches these filters.' : 'No bills entered yet.'}</p>`}`;
+  return `${bar(mineB(), b => b.date, { f: ['fs', 'fy', 'fm', 'ff', 'fd', 'fw', 'fp'], st: ['Status', 'All bills', Object.keys(STC).map(k => [k, k])] }, 'Bill, firm, JE, PO or DI number')}<dl class="box"><div><dt>With accounts for checking</dt><dd style="font-size:26px">${big(sum(['Submitted']))}</dd></div><div><dt>Passed, payment due</dt><dd style="font-size:26px">${big(sum(['Passed']))}</dd></div><div><dt>Paid</dt><dd style="font-size:26px">${big(sum(['Paid']))}</dd></div></dl>${x.length ? billTable(x, true) : `<p class="soft">${mineB().length ? 'No bill matches these filters.' : 'No bills entered yet.'}</p>`}`;
 }
 const tabFor = t => { const s = L.stage(t); return is('division') ? (t.agr ? 'run' : 'tender') : s === 'closed' ? 'run' : s === 'cancel' ? 'tender' : s; };
 const stamp = t => { const s = L.stage(t); return `<span class="stamp ${s === 'cancel' ? 'bad' : ['run', 'closed'].includes(s) ? 'ok' : ''}" style="${['run', 'closed', 'cancel'].includes(s) ? '' : 'color:#2b44ad'}">${{ cond: t.conds?.length ? 'Conditions open' : 'New tender', tech: t.tech?.sent ? 'With committee' : 'Under evaluation', fin: t.fin?.sent ? 'With committee' : 'Price bid stage', award: 'Approved for award', agr: 'Awarded', run: 'Agreement in force', closed: 'Closed', cancel: 'Cancelled' }[s]}</span>`; };
@@ -231,12 +319,6 @@ function agrList(ts) {
   return a.length ? `<div class="list">${a.map(t => { const v = t.agr.alloc[S.me.div] || 0, u = L.used(S.bills, t.id, S.me.div), p = v ? u / v * 100 : 0; return `<a class="item" style="grid-template-columns:minmax(0,1fr)" href="${link(t, 'run')}"><span class="row sp"><b>${esc(t.title)}</b><span class="num">${p.toFixed(0)}% billed</span></span><span class="bar"><i style="width:${p}%"></i></span><span class="soft sm">${big(u)} of ${big(v)}. ${esc(win(t))}</span></a>`; }).join('')}</div>${all.length > 6 ? `<div><a class="btn" href="#bills">All ${all.length} running tenders</a></div>` : ''}` : '<p class="soft">No agreement has been uploaded for your division yet.</p>';
 }
 const win = t => t.bidders?.[t.award?.bid]?.name || '';
-function firms() {
-  const m = {};
-  for (const t of S.tenders) for (const b of L.bidders(t)) { const f = m[b.name.trim().toLowerCase()] ||= { n: b.name, a: 0, o: 0, w: 0, v: 0 }; f.a++; if (t.tech?.final && L.verdict(t, b).state === 'out') f.o++; if (t.award?.bid === b.id) { f.w++; f.v += t.award.amount; } }
-  const x = Object.values(m).sort((a, b) => b.v - a.v || b.a - a.a);
-  return x.length ? `<table class="stack"><thead><tr><th>Firm</th><th class="r">Bids</th><th class="r">Not qualified</th><th class="r">Awards</th><th class="r">Awarded value</th></tr></thead><tbody>${x.map(f => `<tr><td><b>${esc(f.n)}</b></td><td class="r num">${f.a}</td><td class="r num">${f.o}</td><td class="r num">${f.w}</td><td class="r num">${inr(f.v)}</td></tr>`).join('')}</tbody></table>` : '<p class="soft">No bidders entered yet.</p>';
-}
 // The division can delete its own bill until accounts passes it. After that only the administrator can.
 const canDel = b => S.me.role === 'admin' || (is('division') && b.div === S.me.div && ['Submitted', 'Returned'].includes(b.status));
 const STC = { Submitted: 'wn', Returned: 'bad', Passed: '', Paid: 'ok' };
@@ -347,7 +429,7 @@ const TT = id => S.tenders.find(t => t.id === id);
 
 function open(name, a = {}, vals) {
   const f = FORMS[name](a); if (!f) return;
-  form = { name, a, f };
+  form = { name, a, f }; $('#dlg').classList.toggle('wide', !!f.wide);
   $('#dlg').innerHTML = `<form novalidate><h2 id="dt">${f.title}</h2>${f.note ? `<p class="soft">${f.note}</p>` : ''}${f.body || ''}<div id="err" role="alert"></div><div class="acts">${f.extra || ''}<button type="button" class="btn" data-act="${f.must ? 'logout' : 'shut'}">${f.must ? 'Logout' : f.ok ? 'Cancel' : 'Close'}</button>${f.ok ? `<button class="btn ${f.danger ? 'd' : 'p'}" id="go">${f.ok}</button>` : ''}</div></form>`;
   if (vals) for (const [k, v] of vals) { const e = document.getElementById(k); if (e && e.type !== 'file') typeof v === 'boolean' ? e.checked = v : e.value = v; }
   if (!$('#dlg').open) $('#dlg').showModal();
@@ -504,6 +586,7 @@ const FORMS = {
     return { title: `Bill ${esc(b.no)}`, note: `${esc(t ? win(t) : '')}, ${esc(divName(b.div))}`, extra: (canDel(b) ? btn('delbill', 'Delete', 'd', D) : '') + (is('accounts') && b.status === 'Submitted' ? btn('backbill', 'Return to division', 'd', D) + btn('passbill', 'Pass bill', 'p', D) : is('accounts') && b.status === 'Passed' ? btn('paybill', 'Enter payment', 'p', D) : is('division') && b.status === 'Returned' ? btn('bill', 'Correct bill', 'p', D) : ''),
       body: `<dl><div><dt>Status</dt><dd class="${STC[b.status]}">${b.status}</dd></div><div><dt>Bill date</dt><dd>${dt(b.date)}</dd></div><div><dt>${esc(colName('sap1'))}</dt><dd>${esc(t?.agr?.sap1 || 'Not given')}</dd></div><div><dt>${esc(colName('sap2'))}</dt><dd>${esc(t?.agr?.sap2 || 'Not given')}</dd></div><div><dt>Reference</dt><dd>${esc(b.ref)}</dd></div><div><dt>Period of work</dt><dd>${period(b.workFrom, b.workTo)}</dd></div><div><dt>JE</dt><dd>${esc(b.je || 'Not entered')}</dd></div><div><dt>Workshop</dt><dd>${esc(b.ws || 'Not entered')}</dd></div>${b.pay ? `<div><dt>Payment</dt><dd>${esc(b.pay.ref)}, ${dt(b.pay.date)}</dd></div>` : ''}<div><dt>Papers</dt><dd>${files(b.files)}</dd></div></dl>${b.status === 'Returned' ? `<div class="box"><b class="bad">Returned.</b> ${esc(b.back)}</div>` : ''}<table><tbody><tr><td>Value before GST</td><td class="r num">${inr(b.base)}</td></tr><tr><td>GST</td><td class="r num">${inr(b.gst)}</td></tr>${Object.entries(b.ded).filter(x => x[1]).map(([k, v]) => `<tr><td>${n[k]}${b.rates[k] ? ` (${esc(b.rates[k])}%)` : ''}</td><td class="r num">−${inr(v)}</td></tr>`).join('')}<tr><td><b>Net payable</b></td><td class="r num"><b>${inr(b.net)}</b></td></tr></tbody></table><p class="soft sm">${(b.log || []).map(l => `${esc(l.what)}, ${esc(l.by)}, ${when(l.at)}`).join('<br>')}</p>` };
   },
+  card({ id }) { const t = TT(id); return { title: esc(t.agr.no), wide: 1, body: cardHTML(t), extra: (SV ? btn('prncard', 'Print or PDF', '', `data-id="${esc(id)}"`) : '') + `<a class="btn" href="${link(t, 'agr')}">Open full file</a>` + (is('division') && L.stage(t) === 'run' ? btn('bill', 'Enter bill', 'p', `data-tid="${esc(id)}"`) : '') }; },
   delbill({ id }) {
     const b = S.bills.find(x => x.id === id), t = TT(b.tid), done = ['Passed', 'Paid'].includes(b.status);
     return reason(`Delete bill ${esc(b.no)}?`, `${esc(t ? win(t) : '')}, work value ${inr(b.value)}, net payable ${inr(b.net)}. ${done ? `<b class="bad">This bill is already ${b.status.toLowerCase()}.</b> ` : ''}It cannot be brought back. The amount returns to the balance, and the deletion stays in the tender’s file history.`, 'Delete bill', async w => {
@@ -595,11 +678,11 @@ const DO = {
   clearf() { clearF(); render(); },
   ttab({ k }) { S.tt = k; clearF(); render(); },
   btab({ k }) { S.bt = k; clearF(); render(); },
-  async csv({ k }) {
-    if (k === 'r' || k === 'f') { const head = [...Object.keys(COL).map(colName), 'JE name'], rows = k === 'f' ? [head] : [[...head, 'Workshop', 'Work completed %', 'Billed', 'Balance'], ...runList().map(t => { const a = t.agr; return [t.no, a.no, dt(a.date), a.amount, a.di, win(t), a.vendor, a.sap1, a.sap2, t.title, a.je, shopsOf(t).join('; '), pcOf(t).toFixed(1), doneOf(t), share(t) - doneOf(t)]; })]; try { await dl.save({ filename: k === 'f' ? 'previous-tender-format.csv' : 'running-tenders.csv', data: csv(rows) }); } catch { say('Download was not completed'); } return; }
-    const r = k === 't' ? [['Tender no', 'Portal', 'Work', 'Category', 'Divisions', 'Estimate', 'Bids close', 'Stage', 'Contractor', 'Contract price', 'Agreement no', 'Agreement date', 'Complete by', 'Guarantee expires', 'Billed'], ...mineT().map(t => [t.no, t.portal, t.title, t.cat, t.divs.map(divName).join('; '), t.estimate, t.close, stName(t), win(t), t.award?.amount, t.agr?.no, t.agr?.date, t.agr && L.endDate(t.agr), t.agr?.pbg?.exp, t.agr ? L.used(S.bills, t.id, is('division') ? S.me.div : null) : ''])] : [['Bill no', 'Date', 'Type', 'Division', 'Work', 'Agreement no', colName('sap1'), colName('sap2'), 'Contractor', 'Period from', 'Period to', 'JE name', 'Workshop', 'Value before GST', 'GST', 'Income tax TDS', 'GST TDS', 'Labour cess', 'Security deposit', 'Late work', 'Other', 'Net payable', 'Status', 'Payment ref'], ...(route().page === 'bills' ? regList() : mineB()).map(b => { const t = TT(b.tid); return [b.no, b.date, b.type, divName(b.div), t?.title, t?.agr?.no, t?.agr?.sap1, t?.agr?.sap2, t && win(t), b.workFrom, b.workTo, b.je, b.ws, b.base, b.gst, b.ded.tds, b.ded.gtds, b.ded.cess, b.ded.sd, b.ded.ld, b.ded.other, b.net, b.status, b.pay?.ref]; })];
-    try { await dl.save({ filename: k === 't' ? 'tender-register.csv' : 'bill-register.csv', data: csv(r) }); } catch { say('Download was not completed'); }
-  },
+  async csv() { try { await dl.save({ filename: 'previous-tender-format.csv', data: csv([[...Object.keys(COL).map(colName), 'JE name']]) }); } catch { say('Download was not completed'); } },
+  async xl({ k }) { say('Making the Excel file…'); try { await excel(k); say('Excel file is ready'); } catch (e) { if (e.code !== 'declined') { console.error(e); say(e.user ? 'Excel could not load. Check your connection.' : 'Download was not completed'); } } },
+  prn({ k }) { printOut(`<h1>${repName(k)}</h1><p>${esc(filterText())}<br>Tender Babu, prepared on ${now9()}</p>${tableHTML(report(k), 1)}`, report(k).cols.length > 13 ? 'sheet many' : 'sheet'); },
+  prncard({ id }) { const t = TT(id); printOut(`<h1>Agreement ${esc(t.agr.no)}</h1><p>Tender Babu, prepared on ${now9()}</p>${cardHTML(t)}`, 'card'); },
+  rtab({ k }) { const a = RB(S.rp), b = RB(k); S.rp = k; if (a !== b) S.fs = S.fm = S.fy = ''; if (a !== b && b === 'ten') S.fw = S.fp = S.fb = ''; render(); },
   async sample() { try { const d = await (await fetch('sample.json')).json(); for (const k of ['divs', 'users', 'tenders', 'bills']) for (const x of d[k]) if (!S[k].some(y => y.id === x.id)) { if (db) await db.doc(`${COLS[k]}/${x.id}`).set(x); S[k].push(x); } pick(); render(); } catch (e) { console.error(e); say('Sample tenders could not be loaded'); } },
 };
 document.addEventListener('click', e => {
