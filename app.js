@@ -203,7 +203,9 @@ const tList = () => { const q = S.q.toLowerCase(); return mineT().filter(t => (!
 const regList = () => { const q = S.q.toLowerCase(); return mineB().filter(b => { const t = S.tenders.find(x => x.id === b.tid); return t && (!S.fd || is('division') || b.div === S.fd) && (!S.fy || L.fy(b.date) === S.fy) && (!S.fm || b.date.slice(0, 7) === S.fm) && (!S.fb || left(t) === (S.fb === 'y')) && (!S.ff || L.firm(win(t)) === S.ff) && (!S.fw || b.ws === S.fw) && (!S.fp || L.band(pcOf(t)) === S.fp) && (!S.fs || b.status === S.fs) && (!q || [b.no, b.je, b.ws, b.ref, t.title, t.no, t.agr?.no, win(t), t.agr?.sap1, t.agr?.sap2].join(' ').toLowerCase().includes(q)); }); };
 /* ---------- agreement card ---------- */
 const lak = n => Math.abs(n) >= 1e5 ? big(n) : inr(n);
-function cardHTML(t) {
+const canCopy = t => L.stage(t) === 'run' && (is('tender') || (is('division') && t.old));
+const copies = t => { const f = (t.agr.files || []).filter(x => x.id); return `<section class="cpy"><div class="row sp"><h3>Agreement copy</h3>${canCopy(t) && assets ? btn('addcopy', f.length ? 'Add another copy' : 'Upload copy', 's', `data-id="${esc(t.id)}"`) : ''}</div>${f.length ? f.map(x => `<div class="item"><span>${esc(x.name)}</span><span class="row">${SV ? btn('openfile', 'View', 's', `data-id="${esc(x.id)}"`) : ''}${btn('dlfile', 'Download', 's p', `data-id="${esc(x.id)}" data-n="${esc(x.name)}"`)}</span></div>`).join('') : '<p class="soft">No copy is uploaded for this agreement yet.</p>'}</section>`; };
+function cardHTML(t, print) {
   const a = t.agr, v = share(t), bs = mineB().filter(b => b.tid === t.id).sort((x, y) => x.date.localeCompare(y.date)), ok = bs.filter(b => b.status !== 'Returned'), u = ok.reduce((s, b) => s + b.value, 0), paid = ok.filter(b => b.status === 'Paid').reduce((s, b) => s + b.value, 0), pend = u - paid, p = v ? Math.min(100, u / v * 100) : 0, pp = v ? Math.min(100, paid / v * 100) : 0, C = 2 * Math.PI * 52;
   const ring = (pc, col) => pc > 0 ? `<circle cx="70" cy="70" r="52" fill="none" stroke="${col}" stroke-width="20" stroke-dasharray="${(C * pc / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 70 70)"/>` : '';
   const max = Math.max(v, a.di || 0, u, 1), line = (l, n, col) => `<div class="cb"><span>${l}</span><span class="bar"><i style="width:${Math.min(100, n / max * 100)}%;background:${col}"></i></span><b class="num">${inr(n)}</b></div>`;
@@ -215,7 +217,7 @@ function cardHTML(t) {
   <div class="cbs">${line('Agreement', v, '#8b7a63')}${a.di ? line('DI amount', a.di, '#3b5bdb') : ''}${line('Billed', u, '#d96a10')}${line('Paid', paid, '#15803d')}${line('Balance', Math.max(0, v - u), '#bfae95')}</div></div>
   <p class="lg"><span><i style="background:#15803d"></i>Paid ${lak(paid)}</span><span><i style="background:#d96a10"></i>Billed, not paid ${lak(pend)}</span><span><i style="background:#e6d9c5"></i>Remaining ${lak(Math.max(0, v - u))}</span></p>
   <dl class="box">${F2.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl>
-  <h3>Bill-wise progress</h3>${bs.length ? `<div>${bs.map(b => `<div class="cb cw"><span><b>${esc(b.no)}</b><br><span class="soft sm">${b.workFrom ? period(b.workFrom, b.workTo) : dt(b.date)}</span></span><span class="bar"><i style="width:${b.value / top * 100}%;background:${sc[b.status]}"></i></span><span class="r"><b class="num">${inr(b.value)}</b><br><span class="sm" style="color:${sc[b.status] === '#d99a1c' ? '#805000' : sc[b.status]};font-weight:700">${b.status}</span></span></div>`).join('')}</div>` : '<p class="soft">No bill is entered yet, so work progress is 0%.</p>'}`;
+  ${print ? '' : copies(t)}<h3>Bill-wise progress</h3>${bs.length ? `<div>${bs.map(b => `<div class="cb cw"><span><b>${esc(b.no)}</b><br><span class="soft sm">${b.workFrom ? period(b.workFrom, b.workTo) : dt(b.date)}</span></span><span class="bar"><i style="width:${b.value / top * 100}%;background:${sc[b.status]}"></i></span><span class="r"><b class="num">${inr(b.value)}</b><br><span class="sm" style="color:${sc[b.status] === '#d99a1c' ? '#805000' : sc[b.status]};font-weight:700">${b.status}</span></span></div>`).join('')}</div>` : '<p class="soft">No bill is entered yet, so work progress is 0%.</p>'}`;
 }
 
 /* ---------- reports ---------- */
@@ -261,23 +263,23 @@ function filterText() {
 const now9 = () => when(new Date().toISOString());
 const repName = k => ({ agr: 'Agreement register', bill: 'Bill register', firm: 'Firm-wise report', div: 'Division-wise report', ws: 'Workshop-wise bills', je: 'JE-wise bills', fy: 'Year-wise report', ded: 'Deductions report', pend: 'Pending bills', ten: 'Tender status report', bid: 'Bidder history' })[k];
 const repBtns = k => (dl ? btn('xl', 'Download Excel', 'p', `data-k="${k}"`) : '') + (SV ? btn('prn', 'Print or PDF', '', `data-k="${k}"`) : '');
-async function excel(k) {
-  const X = await lib('ExcelJS', 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js'), R = report(k), wb = new X.Workbook(), n = R.cols.length + 1;
-  const ws = wb.addWorksheet(repName(k).slice(0, 31), { views: [{ state: 'frozen', ySplit: 4 }], pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4', margins: { left: .3, right: .3, top: .4, bottom: .4, header: .2, footer: .2 } } });
+async function excel(k, R = report(k), name = repName(k), sub = filterText()) {
+  const X = await lib('ExcelJS', 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js'), wb = new X.Workbook(), n = R.cols.length + 1;
+  const ws = wb.addWorksheet(name.slice(0, 31), { views: [{ state: 'frozen', ySplit: 4 }], pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4', margins: { left: .3, right: .3, top: .4, bottom: .4, header: .2, footer: .2 } } });
   const INR = '[>=10000000]##\\,##\\,##\\,##0.00;[>=100000]##\\,##\\,##0.00;##,##0.00', E = { style: 'thin', color: { argb: 'FF8A8A8A' } }, bd = { top: E, left: E, bottom: E, right: E }, fill = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: c } });
-  [[repName(k), 16], [filterText(), 11], [`Tender Babu, prepared on ${now9()}`, 10]].forEach(([v, s], i) => { ws.mergeCells(i + 1, 1, i + 1, n); const c = ws.getCell(i + 1, 1); c.value = v; c.font = { bold: !i, size: s }; });
+  [[name, 16], [sub, 11], [`Tender Babu, prepared on ${now9()}`, 10]].forEach(([v, s], i) => { ws.mergeCells(i + 1, 1, i + 1, n); const c = ws.getCell(i + 1, 1); c.value = v; c.font = { bold: !i, size: s }; });
   ws.columns = [{ width: 7 }, ...R.cols.map(c => ({ width: { m: 17, n: 13, p: 12, d: 13 }[c[1]] || c[2] || 16 }))];
   const wrap = i => i && R.cols[i - 1][1] === 't';
   const put9 = (vals, row, st) => vals.forEach((v, i) => { const c = ws.getCell(row, i + 1), y = i ? R.cols[i - 1][1] : 'n'; if (y === 'd' && v && row > 4) { const [a, b, d] = L.ymd(v); c.value = new Date(Date.UTC(a, b, d)); c.numFmt = 'dd.mm.yyyy'; } else if (y === 'p' && typeof v === 'number') { c.value = v / 100; c.numFmt = '0.0%'; } else { c.value = v === '' || v == null ? null : v; if (y === 'm') c.numFmt = INR; } c.border = bd; c.alignment = { vertical: 'top', wrapText: !!wrap(i) || row === 4, horizontal: row === 4 ? 'center' : num9(y) ? 'right' : 'left' }; st?.(c); });
   put9(['S. no.', ...R.cols.map(c => c[0])], 4, c => { c.font = { bold: true }; c.fill = fill('FFE4EAF9'); });
   R.rows.forEach((r, i) => put9([i + 1, ...r], i + 5));
-  put9(['', ...total(R).map((x, i) => i ? x : 'Total')], R.rows.length + 5, c => { c.font = { bold: true }; c.fill = fill('FFD9E2FB'); });
+  if (R.cols.some(c => 'mn'.includes(c[1]))) put9(['', ...total(R).map((x, i) => i ? x : 'Total')], R.rows.length + 5, c => { c.font = { bold: true }; c.fill = fill('FFD9E2FB'); });
   if (R.rows.length) ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + R.rows.length, column: n } };
-  await dl.save({ filename: `${repName(k).replace(/ /g, '-')}-${today().split('-').reverse().join('-')}.xlsx`, data: await wb.xlsx.writeBuffer() });
+  await dl.save({ filename: `${name.replace(/ /g, '-')}-${today().split('-').reverse().join('-')}.xlsx`, data: await wb.xlsx.writeBuffer() });
 }
-function printOut(html, cls) {
+function printOut(html, cls, name) {
   let e = $('#pr'); if (!e) { e = document.createElement('div'); e.id = 'pr'; document.body.append(e); }
-  e.className = cls; e.innerHTML = html; const t = document.title; document.title = `Tender-Babu-${cls === 'card' ? 'agreement' : repName(S.rp).replace(/ /g, '-')}`; window.print(); document.title = t;
+  e.className = cls; e.innerHTML = html; const t = document.title; document.title = `Tender-Babu-${name || (cls === 'card' ? 'agreement' : repName(S.rp)).replace(/ /g, '-')}`; window.print(); document.title = t;
 }
 function bar(list, date, keys, ph) {
   const uniq = a => [...new Set(a)].sort((x, y) => String(x).localeCompare(String(y)));
@@ -336,18 +338,21 @@ const TABS = {
   cond(t, s) {
     const e = is('tender') && s === 'cond', c = t.conds || [];
     return `<div class="stack-y"><h2>${t.locked ? 'Conditions locked on ' + when(t.locked) : 'Conditions every bidder must meet'}</h2><p class="soft">${t.locked ? 'The same list is applied to every bidder. A bidder can be excluded only for failing a mandatory condition here.' : 'Enter them exactly as published in the tender. Once locked, they cannot be changed, so no condition can be added after bids are seen.'}</p>
-    ${c.length ? `<table class="stack"><thead><tr><th>Condition</th><th>Clause</th><th>How it is checked</th><th>If not met</th><th></th></tr></thead><tbody>${c.map(x => `<tr><td><b>${esc(x.text)}</b></td><td>${esc(x.clause || 'Not given')}</td><td>${x.kind === 'min' ? `At least ${esc(num(x))}` : 'Valid document submitted'}</td><td>${x.must ? '<b class="bad">Bidder excluded</b>' : 'Noted only'}</td><td>${e ? `<span class="row">${btn('cond', 'Edit', 's', `${idd(t)} data-c="${esc(x.id)}"`)}${btn('delcond', 'Remove', 's d', `${idd(t)} data-c="${esc(x.id)}"`)}</span>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p>No conditions yet. Start from the common list, then match the figures to your tender.</p>'}
-    ${e ? `<div class="row">${btn('lib', 'Add from common list', c.length ? '' : 'p', idd(t))}${btn('cond', 'Write a condition', '', idd(t))}${c.length ? btn('lock', 'Lock conditions', 'p', idd(t)) : ''}</div>` : s === 'cond' ? desk('tender', 'Conditions are being entered.') : ''}</div>`;
+    ${c.length ? `<table class="stack"><thead><tr><th>Condition</th><th>Clause</th><th>How it is checked</th><th>If not met</th><th></th></tr></thead><tbody>${c.map(x => `<tr><td><b>${esc(x.text)}</b>${x.src ? `<br><span class="soft sm">${esc(x.src)}</span>` : ''}</td><td>${esc(x.clause || 'Not given')}</td><td>${x.kind === 'min' ? `At least ${esc(num(x))}` : 'Valid document submitted'}</td><td>${x.must ? '<b class="bad">Bidder excluded</b>' : 'Noted only'}</td><td>${e ? `<span class="row">${btn('cond', 'Edit', 's', `${idd(t)} data-c="${esc(x.id)}"`)}${btn('delcond', 'Remove', 's d', `${idd(t)} data-c="${esc(x.id)}"`)}</span>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p>No conditions yet. Start from the common list, then match the figures to your tender.</p>'}
+    ${e ? `<div class="row">${btn('rdconds', 'Read from tender document', c.length ? '' : 'p', idd(t))}${btn('lib', 'Add from common list', '', idd(t))}${btn('cond', 'Write a condition', '', idd(t))}${c.length ? btn('lock', 'Lock conditions', 'p', idd(t)) : ''}</div>` : s === 'cond' ? desk('tender', 'Conditions are being entered.') : ''}</div>`;
   },
 
   tech(t, s) {
     if (!t.locked) return empty('Lock the conditions first', 'Bidders are marked only after the conditions are fixed.', `<a class="btn" href="${link(t, 'cond')}">Open conditions</a>`);
     const bs = L.bidders(t), e = is('tender') && s === 'tech' && !t.tech?.sent, vs = bs.map(b => L.verdict(t, b)), open = vs.reduce((a, v) => a + v.open, 0);
     const word = { pass: 'Met', fail: 'Not met', clar: 'Clarification' };
-    let h = `<div class="stack-y"><div class="row sp"><h2>${t.tech?.final ? `${vs.filter(v => v.state === 'in').length} of ${bs.length} bidders qualified` : open ? `${pl(open, 'check')} left` : bs.length ? 'All checks marked' : 'No bidders yet'}</h2>${e ? `<div class="row">${btn('bidder', 'Add bidder', bs.length ? '' : 'p', idd(t))}${btn('bulk', 'Paste bidder list', '', idd(t))}</div>` : ''}</div>`;
+    let h = `<div class="stack-y"><div class="row sp"><h2>${t.tech?.final ? `${vs.filter(v => v.state === 'in').length} of ${bs.length} bidders qualified` : open ? `${pl(open, 'check')} left` : bs.length ? 'All checks marked' : 'No bidders yet'}</h2>${e ? `<div class="row">${btn('autodocs', 'Upload bidder documents', 'p', idd(t))}${btn('bidder', 'Add bidder', '', idd(t))}${btn('bulk', 'Paste bidder list', '', idd(t))}</div>` : ''}</div>`;
+    const fn = e ? bs.reduce((a, b) => a + foundOf(t, b).length, 0) : 0;
     if (t.tech?.back && !t.tech.sent) h += `<div class="box"><b class="bad">Sent back by committee.</b> ${esc(t.tech.back)}</div>`;
+    if (bs.length) h += `<table class="stack"><thead><tr><th>Bidder</th><th class="r">Documents</th><th class="r">Met</th><th class="r">Not met</th><th class="r">To settle</th><th>Result</th></tr></thead><tbody>${bs.map((b, i) => { const r = t.conds.map(c => L.mark(c, b)); return `<tr><td><b>${esc(b.name)}</b></td><td class="r num">${(b.files || []).length}</td><td class="r num">${r.filter(x => x === 'pass').length} of ${r.length}</td><td class="r num">${r.filter(x => x === 'fail').length}</td><td class="r num">${vs[i].open}</td><td><span class="tag ${{ in: 'ok', out: 'bad', open: 'wn' }[vs[i].state]}">${{ in: 'Qualified', out: 'Not qualified', open: 'Not decided yet' }[vs[i].state]}</span></td></tr>`; }).join('')}</tbody></table>
+    <div class="row sp"><h3>Checklist of all bidders</h3><div class="row">${fn ? btn('accall', `Accept all found (${fn})`, 'p', idd(t)) : ''}${dl ? btn('xlsheet', 'Download Excel', '', idd(t)) : ''}${SV ? btn('prnsheet', 'Print or PDF', '', idd(t)) : ''}</div></div>`;
     if (bs.length) h += `${e ? '<p class="soft">Open a box to mark it, note the reason and attach the bidder’s document.</p>' : ''}<div class="scroll gridwrap"><table class="grid"><thead><tr><th class="name">Condition</th>${bs.map(b => `<th class="b">${esc(b.name)}<br><button type="button" class="btn s" data-act="${e ? 'bidder' : 'seebidder'}" ${idd(t)} data-b="${esc(b.id)}">Details</button></th>`).join('')}</tr></thead><tbody>
-      ${t.conds.map(c => `<tr><td class="name"><b>${esc(c.text)}</b><br><span class="soft sm">${c.kind === 'min' ? 'At least ' + esc(num(c)) : 'Document'}${c.must ? '' : ', noted only'}</span></td>${bs.map(b => { const r = L.mark(c, b), m = b.marks?.[c.id]; return `<td class="c"><button type="button" class="cell ${r || ''}" data-act="mark" ${idd(t)} data-b="${esc(b.id)}" data-c="${esc(c.id)}" aria-label="${esc(b.name)}, ${esc(c.text)}: ${word[r] || 'not marked'}">${word[r] || (e ? 'Mark' : 'Not marked')}${m && c.kind === 'min' && m.val !== '' && m.val != null ? `<small>${esc(num(c, m.val))}</small>` : ''}${m?.note ? `<small>${esc(m.note)}</small>` : ''}</button></td>`; }).join('')}</tr>`).join('')}
+      ${t.conds.map(c => `<tr><td class="name"><b>${esc(c.text)}</b><br><span class="soft sm">${c.kind === 'min' ? 'At least ' + esc(num(c)) : 'Document'}${c.must ? '' : ', noted only'}</span></td>${bs.map(b => { const r = L.mark(c, b), m = b.marks?.[c.id]; const a = !r && e ? b.auto?.[c.id] : null; return `<td class="c"><button type="button" class="cell ${r || (a ? 'au-' + a.r : '')}" data-act="mark" ${idd(t)} data-b="${esc(b.id)}" data-c="${esc(c.id)}" aria-label="${esc(b.name)}, ${esc(c.text)}: ${word[r] || 'not marked'}">${word[r] || (a ? { found: 'Found, confirm', look: 'Check this', none: 'Not found' }[a.r] : e ? 'Mark' : 'Not marked')}${a && (a.f || a.n) ? `<small>${esc(a.n || '')}${a.n && a.f ? '. ' : ''}${a.f ? `${esc(a.f)}, page ${esc(a.p)}` : ''}</small>` : ''}${m && c.kind === 'min' && m.val !== '' && m.val != null ? `<small>${esc(num(c, m.val))}</small>` : ''}${m?.note ? `<small>${esc(m.note)}</small>` : ''}</button></td>`; }).join('')}</tr>`).join('')}
       <tr><td class="name"><b>Result</b></td>${vs.map(v => `<td><b class="${v.state === 'in' ? 'ok' : v.state === 'out' ? 'bad' : ''}">${{ in: 'Qualified', out: 'Not qualified', open: `${v.open} left` }[v.state]}</b></td>`).join('')}</tr></tbody></table></div>`;
     const out = bs.filter((b, i) => vs[i].state === 'out');
     if (out.length) h += `<h3>Grounds for exclusion</h3><div class="list">${out.map(b => `<div class="item" style="grid-template-columns:1fr"><b>${esc(b.name)}</b>${L.verdict(t, b).fails.map(c => `<span>${esc(ground(c, b))}</span>`).join('')}</div>`).join('')}</div>`;
@@ -419,7 +424,7 @@ function flags(t, r, q) {
 /* ---------- forms ---------- */
 const F = (id, label, o = {}) => {
   const v = o.v ?? '', a = `id="${id}" ${o.req ? 'required' : ''}`, h = o.h ? `<small>${o.h}</small>` : '';
-  const c = o.opts ? `<select ${a}>${o.opts.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>` : o.t === 'area' ? `<textarea ${a} rows="${o.rows || 3}">${esc(v)}</textarea>` : o.t === 'file' ? `<input ${a} type="file" ${o.many ? 'multiple' : ''} accept="${id === 'i_file' ? '.pdf,.xlsx,.xls,.csv' : '.pdf,image/*,.csv,.txt'}">` : `<input ${a} type="${o.t || 'text'}" ${o.t === 'number' ? `step="any" inputmode="decimal" ${o.neg ? '' : 'min="0"'}` : ''} value="${esc(v)}" ${o.list ? `list="${id}l" autocomplete="off"` : ''}>${o.list ? `<datalist id="${id}l">${o.list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
+  const c = o.opts ? `<select ${a}>${o.opts.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>` : o.t === 'area' ? `<textarea ${a} rows="${o.rows || 3}">${esc(v)}</textarea>` : o.t === 'file' ? `<input ${a} type="file" ${o.many ? 'multiple' : ''} accept="${id === 'i_file' ? '.pdf,.xlsx,.xls,.csv' : id === 'bd_files' ? '.zip,.pdf,image/*' : '.pdf,image/*,.csv,.txt'}">` : `<input ${a} type="${o.t || 'text'}" ${o.t === 'number' ? `step="any" inputmode="decimal" ${o.neg ? '' : 'min="0"'}` : ''} value="${esc(v)}" ${o.list ? `list="${id}l" autocomplete="off"` : ''}>${o.list ? `<datalist id="${id}l">${o.list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
   return `<div class="f ${o.w ? 'w' : ''}"><label for="${id}">${label}</label>${c}${h}</div>`;
 };
 const V = id => { const e = $('#' + id); return e ? e.type === 'checkbox' ? e.checked : e.value.trim() : ''; };
@@ -438,7 +443,7 @@ function open(name, a = {}, vals) {
 const shut = () => { form = null; if ($('#dlg').open) $('#dlg').close(); };
 $('#dlg').addEventListener('close', () => { if (!$('#dlg').open) form = null; });
 $('#dlg').addEventListener('cancel', e => { if (form?.f.must) e.preventDefault(); });
-$('#dlg').addEventListener('input', () => form?.f.live?.());
+$('#dlg').addEventListener('input', e => { if (form) (form.touch ||= new Set()).add(e.target.id); e.target.classList?.remove('af'); form?.f.live?.(); });
 $('#dlg').addEventListener('submit', async e => {
   e.preventDefault(); const cur = form; if (!cur?.f.save) return;
   const go = $('#go'), miss = [...e.target.querySelectorAll('[required]')].find(x => !x.value.trim());
@@ -455,10 +460,40 @@ const putOld = (id, r, dv, g, up, what) => T(id, what, t => {
   t.agr = { ...(t.agr || {}), ...g, no: r.agr, date: r.date, amount: r.amount, di: r.di, vendor: r.vendor, sap1: r.sap1, sap2: r.sap2, je: r.je, start: r.start, end: r.end, alloc: { [dv]: r.amount }, files: [...(t.agr?.files || []), ...up] }; delete t.agr.ext;
 });
 const libs = {}, lib = (n, u) => libs[n] ||= new Promise((ok, no) => { const e = document.createElement('script'); e.src = u; e.onload = () => ok(window[n]); e.onerror = () => { delete libs[n]; no(Object.assign(new Error('The file reader could not load. Check your connection, or paste the rows.'), { user: 1 })); }; document.head.append(e); });
+const pdfjs = async () => { const P = await lib('pdfjsLib', 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'); P.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; return P; };
+let ocrW = null;
+const ocr = async img => { ocrW ||= (async () => (await lib('Tesseract', 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js')).createWorker('eng'))(); try { return (await Promise.race([(async () => (await ocrW).recognize(img))(), new Promise((_, no) => setTimeout(() => no(new Error('slow page')), 90000))])).data.text; } catch (e) { ocrEnd(); throw e; } };
+const ocrEnd = async () => { const w = ocrW; ocrW = null; try { await (await w)?.terminate(); } catch { } };
+// Text of every page. A scanned page has no text, so it is read as a picture (slower, and only the first pages).
+async function readDoc(f, tell = () => { }, maxOcr = 12) {
+  const o = { name: f.name, pages: [], ocr: false, unread: 0 };
+  if (/^image\//.test(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name)) { tell('reading the picture'); try { o.pages.push(Reader.clean(await ocr(f))); o.ocr = true; } catch { o.pages.push(''); o.unread = 1; } return o; }
+  if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { o.unread = 1; return o; }
+  let d; try { d = await (await pdfjs()).getDocument({ data: new Uint8Array(await f.arrayBuffer()), verbosity: 0 }).promise; } catch (e) { if (e.user) throw e; o.unread = 1; return o; }
+  let n = 0;
+  for (let i = 1; i <= Math.min(d.numPages, 200); i++) {
+    const pg = await d.getPage(i); let t = Reader.clean((await pg.getTextContent()).items.map(x => x.str + (x.hasEOL ? ' ' : '')).join(''));
+    if (t.length < 40) {
+      if (n++ < maxOcr) { tell(`reading scanned page ${i} of ${d.numPages}`); try { const v = pg.getViewport({ scale: 2 }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height; await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise; t = Reader.clean(await ocr(c)); o.ocr = true; } catch { o.unread++; } } else o.unread++;
+    }
+    o.pages.push(t); pg.cleanup();
+  }
+  d.destroy(); return o;
+}
+const stored = async f => new File([await (await fetch(SV ? await SV.file(f.id) : '/_blob/' + encodeURIComponent(f.id))).blob()], f.name);
+const upOne = async f => assets ? { id: (await assets.upload(f)).id, name: f.name } : { name: f.name };
+// Reads tender papers and returns fields and conditions together, whichever file they are in.
+async function readTender(list, tell) {
+  const pages = []; let unread = 0;
+  for (const f of list) { tell(`Reading ${f.name}…`); const d = await readDoc(f, m => tell(`${f.name}: ${m}…`), 25); pages.push(...d.pages); unread += d.unread; }
+  await ocrEnd(); return { ...Reader.tender(pages, S.divs), unread, empty: !pages.join('').trim() };
+}
+const condList = (c, id) => c.map((x, i) => `<label class="chk"><input type="checkbox" id="${id}${i}" checked><span><b>${esc(x.text)}</b>${x.kind === 'min' ? `, at least ${esc(num(x))}` : ''}${x.clause ? ` (${esc(x.clause)})` : ''}${x.src ? `<br><small class="soft">${esc(x.src)}</small>` : ''}</span></label>`).join('');
+const pickConds = (c, id) => c.filter((x, i) => V(id + i) === true).map((x, i) => ({ ...x, id: uid('c') + i, src: (x.src || '').slice(0, 220) }));
 async function readList(f) {
   const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/';
   if (/\.pdf$/i.test(f.name)) {
-    const P = await lib('pdfjsLib', CDN + 'pdf.js/3.11.174/pdf.min.js'); P.GlobalWorkerOptions.workerSrc = CDN + 'pdf.js/3.11.174/pdf.worker.min.js';
+    const P = await pdfjs();
     let d, t = ''; try { d = await P.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; } catch { bad('This PDF cannot be opened. It may be locked or damaged.'); }
     for (let i = 1; i <= d.numPages; i++) t += ' ' + (await (await d.getPage(i)).getTextContent()).items.map(x => x.str + (x.hasEOL ? ' ' : '')).join('');
     return L.parseText(t);
@@ -466,6 +501,21 @@ async function readList(f) {
   const X = await lib('XLSX', CDN + 'xlsx/0.18.5/xlsx.full.min.js');
   let w; try { w = X.read(await f.arrayBuffer(), { cellDates: true, raw: /\.(csv|txt)$/i.test(f.name) }); } catch { bad('This file cannot be opened. Save it as Excel or CSV and try again.'); }
   return w.SheetNames.flatMap(n => L.parseRows(X.utils.sheet_to_json(w.Sheets[n], { header: 1, defval: '' })));
+}
+async function readInto(auto, id) {
+  const fs = [...($('#tu')?.files || [])], key = fs.map(f => f.name + f.size).join(); if (!key || key === auto.key) return; auto.key = key; auto.busy = 1; const cur = form;
+  const tell = m => { if (form === cur) $('#rdst').textContent = m; };
+  try {
+    const r = await readTender(fs, tell); if (form !== cur || auto.key !== key) return;
+    if (r.empty) { tell('Nothing could be read from this file. Please fill the boxes yourself.'); return; }
+    const M = { portal: ['tp', 'Portal'], no: ['tn', 'Tender number'], title: ['tt', 'Name of work'], cat: ['tc', 'Category'], estimate: ['te', 'Estimated cost'], emd: ['tm', 'Earnest money'], fee: ['tf', 'Tender fee'], published: ['td', 'Published date'], close: ['tl', 'Bid closing date'], open: ['to', 'Technical opening date'], period: ['tr', 'Completion period'], quote: ['tq', 'Price type'] }, no = []; let n = 0;
+    for (const [k, [e, l]] of Object.entries(M)) { const el = $('#' + e); if (r.f[k] == null) { if (!['quote', 'cat', 'portal'].includes(k) && !(k === 'fee' && r.f.portal === 'GeM')) no.push(l); continue; } if (form.touch?.has(e) && el.value) continue; el.value = r.f[k]; el.classList.add('af'); n++; }
+    if (r.f.divs) { for (const d of r.f.divs) { const el = document.getElementById('dv_' + d); if (el && !form.touch?.has(el.id)) { el.checked = true; n++; } } } else no.push('Division');
+    auto.conds = id && TT(id).conds?.length ? [] : r.conds;
+    $('#rdst').innerHTML = `<b class="ok">${pl(n, 'box')} filled.</b> Green boxes came from the document. Please check each one.${no.length ? ` <b class="wn">Not found: ${esc(no.join(', '))}.</b>` : ''}${r.unread ? ` ${pl(r.unread, 'page')} could not be read.` : ''}`.replace('boxs', 'boxes');
+    $('#rdc').innerHTML = auto.conds.length ? `<details open><summary><b>${pl(auto.conds.length, 'condition')} found in the document</b></summary>${condList(auto.conds, 'rc_')}<p class="soft sm">Untick any that is not a condition. You can correct or add conditions on the next page.</p></details>` : '';
+  } catch (e) { console.error(e); tell(e.user ? e.message : 'The document could not be read. Please fill the boxes yourself.'); }
+  finally { auto.busy = 0; }
 }
 const reason = (title, note, ok, fn, danger) => ({ title, note, ok, danger, body: F('why', 'Reason', { t: 'area', req: 1 }), save: () => fn(V('why')) });
 const confirmF = (title, note, ok, fn, danger) => ({ title, note, ok, danger, save: fn });
@@ -478,22 +528,40 @@ const LIB = t => [
 
 const FORMS = {
   tender({ id }) {
-    const t = id ? TT(id) : {};
-    return { title: id ? 'Edit tender' : 'Add tender', ok: 'Save tender', note: 'Copy the details from the tender you floated.',
-      body: `<div class="fs">${F('tp', 'Portal', { v: t.portal, opts: [['GeM', 'GeM'], ['e-Tender', 'UP e-Tender']] })}${F('tn', 'Tender or bid number', { v: t.no, req: 1 })}${F('tt', 'Name of work or item', { v: t.title, req: 1, w: 1 })}${F('tc', 'Category', { v: t.cat, opts: [['Works', 'Works'], ['Goods', 'Goods'], ['Services', 'Services']] })}${F('te', 'Estimated cost (₹)', { t: 'number', v: t.estimate, req: 1 })}${F('tm', 'Earnest money (₹)', { t: 'number', v: t.emd })}${F('tf', 'Tender fee (₹)', { t: 'number', v: t.fee })}${F('td', 'Published on', { t: 'date', v: t.published || today(), req: 1 })}${F('tl', 'Bids close on', { t: 'date', v: t.close, req: 1 })}${F('to', 'Technical opening on', { t: 'date', v: t.open, req: 1 })}${F('tr', 'Completion period (days)', { t: 'number', v: t.period, req: 1 })}${F('tq', 'Price is quoted as', { v: t.quote, w: 1, opts: [['amt', 'Amount in rupees'], ['pct', 'Percentage above or below estimate']] })}
-        <div class="f w"><b>Divisions this tender is for</b><small>They see it on their own login.</small>${S.divs.map(d => `<label class="chk"><input type="checkbox" id="dv_${esc(d.id)}" ${t.divs?.includes(d.id) ? 'checked' : ''}>${esc(d.name)}</label>`).join('')}</div>${F('tu', 'Tender documents', { t: 'file', many: 1, w: 1, h: 'PDF or image, up to 32 MB each' })}</div>`,
+    const t = id ? TT(id) : {}, auto = { key: '', conds: [] };
+    return { title: id ? 'Edit tender' : 'Add tender', ok: 'Save tender', note: id ? '' : 'Choose the tender document first. The boxes below fill by themselves, then you check them and save.',
+      body: `<div class="box stack-y">${F('tu', 'Tender documents', { t: 'file', many: 1, h: 'PDF or image, up to 32 MB each' })}<p id="rdst" role="status"></p><div id="rdc"></div></div><div class="fs">${F('tp', 'Portal', { v: t.portal, opts: [['GeM', 'GeM'], ['e-Tender', 'UP e-Tender']] })}${F('tn', 'Tender or bid number', { v: t.no, req: 1 })}${F('tt', 'Name of work or item', { v: t.title, req: 1, w: 1 })}${F('tc', 'Category', { v: t.cat, opts: [['Works', 'Works'], ['Goods', 'Goods'], ['Services', 'Services']] })}${F('te', 'Estimated cost (₹)', { t: 'number', v: t.estimate, req: 1 })}${F('tm', 'Earnest money (₹)', { t: 'number', v: t.emd })}${F('tf', 'Tender fee (₹)', { t: 'number', v: t.fee })}${F('td', 'Published on', { t: 'date', v: t.published || today(), req: 1 })}${F('tl', 'Bids close on', { t: 'date', v: t.close, req: 1 })}${F('to', 'Technical opening on', { t: 'date', v: t.open, req: 1 })}${F('tr', 'Completion period (days)', { t: 'number', v: t.period, req: 1 })}${F('tq', 'Price is quoted as', { v: t.quote, w: 1, opts: [['amt', 'Amount in rupees'], ['pct', 'Percentage above or below estimate']] })}
+        <div class="f w"><b>Divisions this tender is for</b><small>They see it on their own login.</small>${S.divs.map(d => `<label class="chk"><input type="checkbox" id="dv_${esc(d.id)}" ${t.divs?.includes(d.id) ? 'checked' : ''}>${esc(d.name)}</label>`).join('')}</div></div>`,
+      live() { readInto(auto, id); },
       async save() {
+        if (auto.busy) bad('The document is still being read. Wait a moment.');
         const divs = S.divs.filter(d => V('dv_' + d.id)).map(d => d.id);
         if (!divs.length) bad('Choose at least one division.'); if (N('te') <= 0) bad('Estimated cost must be more than zero.');
         if (V('tl') < V('td')) bad('Closing date is before the published date.'); if (V('to') < V('tl')) bad('Technical opening is before bids close.');
         if (S.tenders.some(x => x.id !== id && x.no.toLowerCase() === V('tn').toLowerCase())) bad('This tender number is already on the register.');
-        const d = { portal: V('tp'), no: V('tn'), title: V('tt'), cat: V('tc'), estimate: N('te'), emd: N('tm'), fee: N('tf'), published: V('td'), close: V('tl'), open: V('to'), period: N('tr'), quote: V('tq'), divs }, up = await upload($('#tu')), k = id || uid('t');
-        await T(k, id ? 'Tender details edited' : 'Tender added to register', x => { if (x.locked) bad('Conditions are locked. Use a corrigendum.'); Object.assign(x, d); x.files = [...(x.files || []), ...up]; });
-        return { say: 'Tender saved', go: `t-${k}-${id ? 'tender' : 'cond'}` };
+        const d = { portal: V('tp'), no: V('tn'), title: V('tt'), cat: V('tc'), estimate: N('te'), emd: N('tm'), fee: N('tf'), published: V('td'), close: V('tl'), open: V('to'), period: N('tr'), quote: V('tq'), divs }, cs = pickConds(auto.conds, 'rc_'), up = await upload($('#tu')), k = id || uid('t');
+        await T(k, id ? 'Tender details edited' : 'Tender added to register', x => { if (x.locked) bad('Conditions are locked. Use a corrigendum.'); Object.assign(x, d); x.files = [...(x.files || []), ...up]; if (cs.length && !x.conds?.length) x.conds = cs; });
+        return { say: cs.length ? `Tender saved with ${pl(cs.length, 'condition')}` : 'Tender saved', go: `t-${k}-${id ? 'tender' : 'cond'}` };
       } };
   },
   corr: ({ id }) => ({ title: 'Add corrigendum', ok: 'Save corrigendum', body: `<div class="fs">${F('cn', 'Corrigendum number', { req: 1 })}${F('cl', 'Bids now close on', { t: 'date', v: TT(id).close, req: 1 })}${F('co', 'Technical opening on', { t: 'date', v: TT(id).open, req: 1 })}${F('cw', 'What changed', { t: 'area', req: 1, w: 1 })}${F('cu', 'Corrigendum file', { t: 'file', w: 1 })}</div>`,
     async save() { if (V('co') < V('cl')) bad('Technical opening is before bids close.'); const up = await upload($('#cu')), c = { no: V('cn'), what: V('cw'), files: up, at: today() }, cl = V('cl'), co = V('co'); await T(id, `Corrigendum ${c.no}`, t => { (t.corr ||= []).push(c); t.close = cl; t.open = co; }); return { say: 'Corrigendum saved' }; } }),
+  rdconds({ id }) {
+    const f = (TT(id).files || []).filter(x => x.id && /\.(pdf|png|jpe?g|webp)$/i.test(x.name));
+    return { title: 'Read conditions from tender document', ok: 'Read conditions', note: f.length ? `Uploaded papers: ${esc(f.map(x => x.name).join(', '))}` : 'No readable paper is uploaded with this tender. Choose the tender document.', body: `${F('rf', f.length ? 'Or choose another file' : 'Tender document', { t: 'file', many: 1 })}<p id="prog" role="status"></p>`,
+      async save() { const pick = [...$('#rf').files]; if (!pick.length && !f.length) bad('Choose the tender document.'); const tell = m => { const e = $('#prog'); if (e) e.textContent = m; }; tell('Opening the document…'); const list = pick.length ? pick : await Promise.all(f.map(stored)), r = await readTender(list, tell), have = new Set((TT(id).conds || []).map(Reader.kind)); S.rd = r.conds.filter(c => !have.has(Reader.kind(c))); if (!S.rd.length) bad(r.conds.length ? 'All conditions found in the document are already added.' : 'No condition could be read. Add them from the common list.'); return { next: ['addconds', { id }] }; } };
+  },
+  addconds: ({ id }) => ({ title: `${pl(S.rd.length, 'condition')} found`, ok: 'Add selected', note: 'Untick any that is not a condition. Check every figure with the tender.', body: `<div>${condList(S.rd, 'rx_')}</div>`, async save() { const a = pickConds(S.rd, 'rx_'); if (!a.length) bad('Select at least one condition.'); await T(id, `${pl(a.length, 'condition')} read from tender document`, t => { if (t.locked) bad('Conditions are locked.'); t.conds = [...(t.conds || []), ...a]; }); return { say: 'Conditions added' }; } }),
+  autodocs({ id }) {
+    return { title: 'Upload bidder documents', ok: 'Upload and check', note: 'The app reads the papers and matches them with the tender conditions. It only suggests. You confirm every result.', body: `<div class="f"><label for="bd_dir">Folder with one sub-folder for each bidder</label><input id="bd_dir" type="file" webkitdirectory multiple><small>The sub-folder name is taken as the bidder’s name</small></div>${F('bd_files', 'Or one ZIP for each bidder', { t: 'file', many: 1, h: 'The ZIP name is taken as the bidder’s name. You can also choose PDFs and images of one bidder.' })}<div id="bd_nb">${F('bd_name', 'Bidder name for these files', { list: L.bidders(TT(id)).map(b => b.name) })}</div><p id="prog" role="status"></p>`,
+      live() { $('#bd_nb').style.display = [...$('#bd_files').files].some(f => !/\.zip$/i.test(f.name)) ? '' : 'none'; },
+      save: () => checkBidders(id) };
+  },
+  accall({ id }) {
+    const t = TT(id), x = L.bidders(t).map(b => [b, foundOf(t, b)]).filter(v => v[1].length);
+    return { title: 'Accept all found documents?', ok: `Mark ${pl(x.reduce((s, v) => s + v[1].length, 0), 'box')} as met`.replace('boxs', 'boxes'), note: 'These papers were found by the app. Boxes marked Check or Not found stay open for you.', body: `<div class="pv"><table><thead><tr><th>Bidder</th><th>Condition</th><th>Found in</th></tr></thead><tbody>${x.flatMap(([b, cs]) => cs.map(c => `<tr><td>${esc(b.name)}</td><td>${esc(c.text)}</td><td>${esc(b.auto[c.id].f)}, page ${esc(b.auto[c.id].p)}</td></tr>`)).join('')}</tbody></table></div>`,
+      async save() { await T(id, 'Found documents accepted as met', t => { if (t.tech?.sent) bad('Evaluation is already with the committee.'); for (const b of L.bidders(t)) for (const c of foundOf(t, b)) { const a = b.auto[c.id]; (b.marks ||= {})[c.id] = { v: 'pass', val: null, note: `${a.f}, page ${a.p}${a.n ? '. ' + a.n : ''}`, files: [] }; } }); return { say: 'Marked. Now settle the remaining boxes.' }; } };
+  },
   lib({ id }) {
     const t = TT(id), has = new Set((t.conds || []).map(c => c.text)), x = LIB(t).filter(c => !has.has(c[0]));
     return { title: 'Add from common list', note: 'Figures are starting points worked out from your estimate. Edit each one to match your published tender.', ok: 'Add selected', body: `<div>${x.map((c, i) => `<label class="chk"><input type="checkbox" id="lb${i}" ${i < 8 && !has.size ? 'checked' : ''}><span>${esc(c[0])}${c[1] === 'min' ? `<br><small class="soft">At least ${esc(num({ unit: c[2], min: c[3] }))}</small>` : ''}</span></label>`).join('') || '<p>All common conditions are already added.</p>'}</div>`,
@@ -519,8 +587,10 @@ const FORMS = {
     const t = TT(id), B = t.bidders[b], C = t.conds.find(x => x.id === c), m = B.marks?.[c] || {}, e = is('tender') && L.stage(t) === 'tech' && !t.tech?.sent, r = L.mark(C, B);
     const need = `${C.clause ? `Clause ${esc(C.clause)}. ` : ''}${C.kind === 'min' ? `Needs at least ${esc(num(C))}.` : 'Needs a valid document.'} ${C.must ? 'If not met, the bidder is excluded.' : 'Noted only.'}`;
     if (!e) return { title: esc(C.text), note: `${esc(B.name)}. ${need}`, body: `<dl><div><dt>Result</dt><dd>${{ pass: 'Met', fail: 'Not met', clar: 'Clarification' }[r] || 'Not marked'}</dd></div>${m.val != null && C.kind === 'min' ? `<div><dt>Figure submitted</dt><dd>${esc(num(C, m.val))}</dd></div>` : ''}<div><dt>Note</dt><dd>${esc(m.note || 'None')}</dd></div><div><dt>Document</dt><dd>${files(m.files)}</dd></div></dl>` };
-    const rad = (v, l) => `<label><input type="radio" name="mv" id="mv_${v}" value="${v}" ${m.v === v ? 'checked' : ''}>${l}</label>`;
-    return { title: esc(C.text), note: `<b>${esc(B.name)}.</b> ${need}`, ok: 'Save and next', body: `${C.kind === 'min' ? F('mval', `Figure submitted (${esc(C.unit)})`, { t: 'number', v: m.val }) + '<p id="mres"></p><div class="seg">' + `<label><input type="checkbox" id="mclar" ${m.v === 'clar' ? 'checked' : ''}>Ask for clarification</label></div>` : `<div class="seg" role="radiogroup" aria-label="Result">${rad('pass', 'Met')}${rad('fail', 'Not met')}${rad('clar', 'Ask for clarification')}</div>`}${F('mn', 'Reason or note', { t: 'area', v: m.note, h: 'Required when not met or when asking for clarification' })}${F('mu', 'Bidder’s document', { t: 'file', many: 1 })}<p>${files(m.files)}</p>`,
+    const a = m.v ? null : B.auto?.[c], af = a?.f && [...(B.files || [])].reverse().find(x => x.name === a.f && x.id), pre = m.v || (a?.r === 'found' ? 'pass' : ''), nt = m.note || (a?.f ? `${/^(Valid|Only|Firm|Udyam)/.test(a.n || '') ? a.n.replace(/\. Check.*$/, '') + '. ' : ''}${a.f}, page ${a.p}` : '');
+    const rad = (v, l) => `<label><input type="radio" name="mv" id="mv_${v}" value="${v}" ${pre === v ? 'checked' : ''}>${l}</label>`;
+    const sug = a ? `<div class="box"><div class="row sp"><b class="${{ found: 'ok', look: 'wn', none: 'bad' }[a.r]}">${{ found: 'The app found this paper', look: 'The app found something. Please check', none: 'The app did not find this paper' }[a.r]}</b>${af ? btn('openfile', 'View page', 's', `data-id="${esc(af.id)}" data-p="${esc(a.p)}"`) : ''}</div>${a.n ? `<p>${esc(a.n)}</p>` : ''}${a.f ? `<p class="soft sm">${esc(a.f)}, page ${esc(a.p)}: ${esc(a.s || '')}</p>` : ''}</div>` : '';
+    return { title: esc(C.text), note: `<b>${esc(B.name)}.</b> ${need}`, ok: 'Save and next', body: `${sug}${C.kind === 'min' ? F('mval', `Figure submitted (${esc(C.unit)})`, { t: 'number', v: m.val ?? a?.val }) + '<p id="mres"></p><div class="seg">' + `<label><input type="checkbox" id="mclar" ${m.v === 'clar' ? 'checked' : ''}>Ask for clarification</label></div>` : `<div class="seg" role="radiogroup" aria-label="Result">${rad('pass', 'Met')}${rad('fail', 'Not met')}${rad('clar', 'Ask for clarification')}</div>`}${F('mn', 'Reason or note', { t: 'area', v: nt, h: 'Required when not met or when asking for clarification' })}${F('mu', 'Bidder’s document', { t: 'file', many: 1 })}<p>${files(m.files)}</p>`,
       live() { if (C.kind !== 'min') return; const v = V('mval'); $('#mres').innerHTML = v === '' ? '' : Number(v) >= C.min ? '<b class="ok">Meets the condition</b>' : `<b class="bad">Short by ${esc(num(C, C.min - v))}</b>`; },
       async save() {
         let v, val = null;
@@ -587,6 +657,8 @@ const FORMS = {
       body: `<dl><div><dt>Status</dt><dd class="${STC[b.status]}">${b.status}</dd></div><div><dt>Bill date</dt><dd>${dt(b.date)}</dd></div><div><dt>${esc(colName('sap1'))}</dt><dd>${esc(t?.agr?.sap1 || 'Not given')}</dd></div><div><dt>${esc(colName('sap2'))}</dt><dd>${esc(t?.agr?.sap2 || 'Not given')}</dd></div><div><dt>Reference</dt><dd>${esc(b.ref)}</dd></div><div><dt>Period of work</dt><dd>${period(b.workFrom, b.workTo)}</dd></div><div><dt>JE</dt><dd>${esc(b.je || 'Not entered')}</dd></div><div><dt>Workshop</dt><dd>${esc(b.ws || 'Not entered')}</dd></div>${b.pay ? `<div><dt>Payment</dt><dd>${esc(b.pay.ref)}, ${dt(b.pay.date)}</dd></div>` : ''}<div><dt>Papers</dt><dd>${files(b.files)}</dd></div></dl>${b.status === 'Returned' ? `<div class="box"><b class="bad">Returned.</b> ${esc(b.back)}</div>` : ''}<table><tbody><tr><td>Value before GST</td><td class="r num">${inr(b.base)}</td></tr><tr><td>GST</td><td class="r num">${inr(b.gst)}</td></tr>${Object.entries(b.ded).filter(x => x[1]).map(([k, v]) => `<tr><td>${n[k]}${b.rates[k] ? ` (${esc(b.rates[k])}%)` : ''}</td><td class="r num">−${inr(v)}</td></tr>`).join('')}<tr><td><b>Net payable</b></td><td class="r num"><b>${inr(b.net)}</b></td></tr></tbody></table><p class="soft sm">${(b.log || []).map(l => `${esc(l.what)}, ${esc(l.by)}, ${when(l.at)}`).join('<br>')}</p>` };
   },
   card({ id }) { const t = TT(id); return { title: esc(t.agr.no), wide: 1, body: cardHTML(t), extra: (SV ? btn('prncard', 'Print or PDF', '', `data-id="${esc(id)}"`) : '') + `<a class="btn" href="${link(t, 'agr')}">Open full file</a>` + (is('division') && L.stage(t) === 'run' ? btn('bill', 'Enter bill', 'p', `data-tid="${esc(id)}"`) : '') }; },
+  addcopy({ id }) { const t = TT(id); return { title: 'Upload agreement copy', note: esc(t.agr.no), ok: 'Upload', body: F('cp', 'Signed agreement or GeM contract', { t: 'file', many: 1, req: 1, h: 'PDF or image, up to 32 MB each' }),
+    async save() { const up = await upload($('#cp')); await T(id, `Agreement copy uploaded: ${up.map(f => f.name).join(', ')}`, x => { x.agr.files = [...(x.agr.files || []), ...up]; }); say('Copy uploaded'); return { next: ['card', { id }] }; } }; },
   delbill({ id }) {
     const b = S.bills.find(x => x.id === id), t = TT(b.tid), done = ['Passed', 'Paid'].includes(b.status);
     return reason(`Delete bill ${esc(b.no)}?`, `${esc(t ? win(t) : '')}, work value ${inr(b.value)}, net payable ${inr(b.net)}. ${done ? `<b class="bad">This bill is already ${b.status.toLowerCase()}.</b> ` : ''}It cannot be brought back. The amount returns to the balance, and the deletion stays in the tender’s file history.`, 'Delete bill', async w => {
@@ -652,6 +724,35 @@ const FORMS = {
 };
 const pwOk = p => { if (p.length < 8 || !/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) bad('Password needs at least 8 characters, with a letter and a number.'); };
 const pwField = () => `<div class="f"><label for="up">Password</label><div class="pwr"><input id="up" type="text" autocomplete="off" required>${btn('genpw', 'Make one')}</div><small>At least 8 characters, with a letter and a number</small></div>`;
+const foundOf = (t, b) => t.conds.filter(c => c.kind !== 'min' && !b.marks?.[c.id] && b.auto?.[c.id]?.r === 'found');
+async function checkBidders(id) {
+  const g = new Map(), skip = [], put9 = (n, f) => { n = L.clean(n.replace(/_/g, ' ')); if (!g.has(n)) g.set(n, []); g.get(n).push(f); }, okF = n => /\.(pdf|png|jpe?g|webp)$/i.test(n) && !/(^|\/)(\.|__MACOSX)/.test(n);
+  const tell = m => { const e = $('#prog'); if (e) e.textContent = m; };
+  for (const f of $('#bd_dir').files) { const p = f.webkitRelativePath.split('/'); if (!okF(f.name)) { if (!/^\.|\.db$|\.ini$/i.test(f.name)) skip.push(f.name); continue; } put9(p.length > 2 ? p[1] : p[0], f); }
+  const loose = [];
+  for (const f of $('#bd_files').files) {
+    if (/\.zip$/i.test(f.name)) {
+      tell(`Opening ${f.name}…`); let z; try { z = await (await lib('JSZip', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js')).loadAsync(f); } catch (e) { if (e.user) throw e; bad(`${f.name} could not be opened.`); }
+      const es = Object.values(z.files).filter(e => !e.dir && okF(e.name)), tops = new Set(es.map(e => e.name.includes('/') ? e.name.split('/')[0] : '')), many = tops.size > 1 && !tops.has('');
+      for (const e of es) put9(many ? e.name.split('/')[0] : f.name.replace(/\.zip$/i, ''), new File([await e.async('blob')], e.name.split('/').pop(), { type: /\.pdf$/i.test(e.name) ? 'application/pdf' : /\.png$/i.test(e.name) ? 'image/png' : /\.webp$/i.test(e.name) ? 'image/webp' : 'image/jpeg' }));
+    } else if (okF(f.name)) loose.push(f); else skip.push(f.name);
+  }
+  if (loose.length) { const n = V('bd_name'); if (!n) bad('Type the bidder name for these files.'); loose.forEach(f => put9(n, f)); }
+  if (!g.size) bad('Choose the bidder documents first.');
+  let bi = 0, unread = 0;
+  for (const [name, fs] of g) {
+    bi++; const docs = [], ups = [];
+    for (let i = 0; i < fs.length; i++) { const at = `Bidder ${bi} of ${g.size}, ${name}: paper ${i + 1} of ${fs.length}`; tell(at); if (fs[i].size > 32 * 1048576) { skip.push(fs[i].name + ' (over 32 MB)'); continue; } const d = await readDoc(fs[i], m => tell(`${at}, ${m}`)); docs.push(d); unread += d.unread; ups.push(await upOne(fs[i])); }
+    const old = L.bidders(TT(id)).find(b => L.firm(b.name) === L.firm(name)), k = old?.id || uid('b'), missed = docs.some(d => d.unread), gst = Reader.gst(docs);
+    await T(id, `${pl(ups.length, 'document')} of ${name} uploaded and checked`, t => {
+      if (t.tech?.sent) bad('Evaluation is already with the committee.'); const b = (t.bidders ||= {})[k] ||= { id: k, n: Date.now(), name, marks: {}, files: [] };
+      b.files = [...(b.files || []).filter(f => !ups.some(u => u.name === f.name)), ...ups]; if (gst && !b.gst) b.gst = gst; b.auto ||= {};
+      for (const c of t.conds) { const r = Reader.check(c, docs, name, t.close); if (r.r === 'none' && missed) r.n = 'Not found. Some scanned pages could not be read'; b.auto[c.id] = JSON.parse(JSON.stringify(Reader.better(b.auto[c.id], r))); }
+      if (!old || !b.emd) { const e = t.conds.find(c => Reader.kind(c) === 'emd'), a = e && b.auto[e.id]; b.emd = a?.r === 'found' ? 'Paid' : a?.r === 'look' ? 'Exempt' : 'Not paid'; }
+    });
+  }
+  await ocrEnd(); return { say: `${pl(g.size, 'bidder')} checked.${unread ? ` ${pl(unread, 'page')} could not be read.` : ''}${skip.length ? ` Skipped: ${skip.slice(0, 3).join(', ')}` : ''}` };
+}
 const cfm = m => { const w = form.warned ||= new Set(), ok = w.has(m); w.add(m); cfm.m = m; return ok; };
 
 const PAPER = {
@@ -669,7 +770,15 @@ const DO = {
   back() { trail.pop(); location.hash = trail.pop() || '#home'; },
   async refresh() { const b = $('#rf'); b.classList.add('spin'); try { if (SV) await SV.load(); render(); say('Up to date'); } catch (e) { say(e.user ? e.message : 'Could not refresh. Check your connection.'); } b.classList.remove('spin'); },
   async install() { if (!ask) return; const a = ask; ask = null; shut(); a.prompt(); },
-  async openfile({ id }) { const w = open_blank(); try { const u = await SV.file(id); w ? w.location = u : location.href = u; } catch (e) { w?.close(); say(e.user ? e.message : 'The file could not be opened.'); } },
+  async dlfile({ id, n }) {
+    say('Getting the file…');
+    try {
+      if (SV) { const a = document.createElement('a'); a.href = await SV.file(id, n); a.click(); }
+      else await dl.save({ filename: n, data: await (await fetch('/_blob/' + encodeURIComponent(id))).blob() });
+      say('Download started');
+    } catch (e) { if (e.code !== 'declined') say(e.user ? e.message : 'The file could not be downloaded. Try again.'); }
+  },
+  async openfile({ id, p }) { const w = open_blank(); try { const u = await SV.file(id) + (p ? '#page=' + p : ''); w ? w.location = u : location.href = u; } catch (e) { w?.close(); say(e.user ? e.message : 'The file could not be opened.'); } },
   genpw() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(9)); $('#up').value = 'Tb' + [...b].map(x => a[x % a.length]).join('') + (b[0] % 8 + 2); },
   async logout() { shut(); if (SV) { await SV.logout(); location.hash = 'home'; location.reload(); return; } S.me = null; S.out = 1; LS.set('tb-user', ''); render(); scrollTo(0, 0); },
   shut, as({ role }) { const t = TT(route().id), u = S.users.find(x => x.active && x.role === role && (role !== 'division' || t?.divs.includes(x.div))); u ? login(u) : say('No active user for this desk. The administrator can create one.'); },
@@ -681,7 +790,9 @@ const DO = {
   async csv() { try { await dl.save({ filename: 'previous-tender-format.csv', data: csv([[...Object.keys(COL).map(colName), 'JE name']]) }); } catch { say('Download was not completed'); } },
   async xl({ k }) { say('Making the Excel file…'); try { await excel(k); say('Excel file is ready'); } catch (e) { if (e.code !== 'declined') { console.error(e); say(e.user ? 'Excel could not load. Check your connection.' : 'Download was not completed'); } } },
   prn({ k }) { printOut(`<h1>${repName(k)}</h1><p>${esc(filterText())}<br>Tender Babu, prepared on ${now9()}</p>${tableHTML(report(k), 1)}`, report(k).cols.length > 13 ? 'sheet many' : 'sheet'); },
-  prncard({ id }) { const t = TT(id); printOut(`<h1>Agreement ${esc(t.agr.no)}</h1><p>Tender Babu, prepared on ${now9()}</p>${cardHTML(t)}`, 'card'); },
+  prnsheet({ id }) { const t = TT(id); printOut(PAPER.techp(t)[1], L.bidders(t).length > 8 ? 'sheet many' : 'sheet', 'technical evaluation'); },
+  async xlsheet({ id }) { const t = TT(id), bs = L.bidders(t), w = { pass: 'Met', fail: 'Not met', clar: 'Clarification' }, cell = (c, b) => { const r = L.mark(c, b), m = b.marks?.[c.id]; return r ? `${w[r]}${c.kind === 'min' && m?.val != null ? ', ' + num(c, m.val) : ''}${m?.note ? '. ' + m.note : ''}` : 'Not settled'; }; say('Making the Excel file…'); try { await excel('', { cols: [['Condition', 't', 44], ['Clause', 't', 11], ...bs.map(b => [b.name, 't', 28])], rows: [...t.conds.map(c => [c.text + (c.kind === 'min' ? `, at least ${num(c)}` : ''), c.clause || '', ...bs.map(b => cell(c, b))]), ['Result', '', ...bs.map(b => ({ in: 'Qualified', out: 'Not qualified', open: 'Not decided yet' })[L.verdict(t, b).state])]] }, 'Technical evaluation', `${t.no}, ${t.title}`); say('Excel file is ready'); } catch (e) { if (e.code !== 'declined') { console.error(e); say('Download was not completed'); } } },
+  prncard({ id }) { const t = TT(id); printOut(`<h1>Agreement ${esc(t.agr.no)}</h1><p>Tender Babu, prepared on ${now9()}</p>${cardHTML(t, 1)}`, 'card'); },
   rtab({ k }) { const a = RB(S.rp), b = RB(k); S.rp = k; if (a !== b) S.fs = S.fm = S.fy = ''; if (a !== b && b === 'ten') S.fw = S.fp = S.fb = ''; render(); },
   async sample() { try { const d = await (await fetch('sample.json')).json(); for (const k of ['divs', 'users', 'tenders', 'bills']) for (const x of d[k]) if (!S[k].some(y => y.id === x.id)) { if (db) await db.doc(`${COLS[k]}/${x.id}`).set(x); S[k].push(x); } pick(); render(); } catch (e) { console.error(e); say('Sample tenders could not be loaded'); } },
 };
