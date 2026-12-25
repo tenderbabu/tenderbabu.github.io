@@ -106,6 +106,15 @@ const L = {
     for (const m of t.matchAll(/workshop cent(?:er|re) area ([A-Za-z]+)/gi)) add(m[1]);
     return [...out];
   },
+  // Type of work, read from the first deciding word of the work title. The office can set another type by hand.
+  WT: [['rep', 'Repairing'], ['rpl', 'Replacement'], ['ct', 'Carriage: Transformers'], ['cm', 'Carriage: Material'], ['co', 'Carriage: Oil'], ['rec', 'Oil reclamation'], ['oth', 'Other']],
+  wtype(w) {
+    const t = L.clean(w).toLowerCase(), first = o => { let k = '', at = 1e9; for (const [n, re] of o) { const i = t2.search(re); if (i >= 0 && i < at) { at = i; k = n; } } return k; };
+    let t2 = t; const k = first([['rec', /reclamation|reclaiming/], ['car', /\bcarriage|loading|cartage|transportation|stacking/], ['rpl', /\breplac/], ['rep', /\brepair/]]);
+    if (k !== 'car') return k || 'oth';
+    t2 = t.replace(/(transformers?|t\/f|tf) oil/g, 'oil').replace(/(transformers?|t\/f|tf) repair\w*/g, ' ');
+    return first([['co', /\boil\b/], ['cm', /\bmaterials?\b|\bscrap\b|\bspares?\b/], ['ct', /\btransformers?\b|\bt\/f\b|\btfs?\b|\bdts?\b/]]) || 'cm';
+  },
   firm: n => L.clean(n).replace(/^m\/s\.?\s*/i, '').replace(/\.$/, '').toLowerCase(),
   BANDS: [['0', 'Not started (0%)'], ['a', '1% to 25%'], ['b', '26% to 50%'], ['c', '51% to 75%'], ['d', '76% to 99%'], ['e', 'Complete (100%)']],
   band: p => p <= 0 ? '0' : p >= 99.995 ? 'e' : p <= 25 ? 'a' : p <= 50 ? 'b' : p <= 75 ? 'c' : 'd',
