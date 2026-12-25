@@ -5,6 +5,9 @@
 <title>Tender Babu</title>
 <meta name="claude:search" content="Tender Babu is an app for running electricity-department tenders after they are floated on GeM or e-Tender. Staff set conditions, mark each bidder in a technical evaluation grid, compare prices, award, upload the agreement, and divisions enter bills. Cream side menu, rust-orange buttons, coloured number tiles, blue-headed tables and a ribbon showing each tender's stage. Opens on a login page with an animated clerk who goes from piles of files to a laptop. Also known as a tender tracker, contract management or bill register app.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#c2410c">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
@@ -50,6 +53,7 @@ a{color:var(--dark)}button,input,select,textarea{font:inherit;color:inherit}[hid
 #top{display:flex;gap:8px;justify-content:flex-end;padding:8px 28px 0}
 #main{padding:14px 28px 40px;max-width:1320px;display:grid;gap:18px;align-content:start}
 #note{background:var(--sand);padding:8px 28px;font-size:14px}#note:empty{display:none}
+.circ{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--act);cursor:pointer;display:grid;place-items:center;padding:0}.sv .circ.so{display:grid!important}.circ:hover{background:var(--sand)}.circ svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}.circ.spin svg{animation:spin .8s linear infinite}
 /* cards */
 #main>section,.two>section,#main>.stack-y,.box,#main>table{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 12px -6px rgba(42,33,24,.18)}
 #main>section,.two>section,#main>.stack-y{padding:16px 18px}.box{padding:14px 16px;box-shadow:none;background:var(--panel)}#main>.box{background:var(--card)}
@@ -101,9 +105,9 @@ dialog form{display:grid;gap:16px;padding:20px 22px}dialog .acts{position:sticky
 @media(max-width:1180px){.skpi{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:1000px){#login{grid-template-columns:minmax(0,520px);padding-top:16px;gap:16px;align-content:start}}
 @media(max-width:900px){
-#app{display:block}#side{position:static;height:auto;padding:10px 14px;gap:8px 12px;flex-flow:row wrap;align-items:center;border:0;border-bottom:1px solid var(--line);overflow:visible}.brand{flex:1}#me{margin:0;flex:1 0 100%;grid-template-columns:minmax(0,1fr) auto;align-items:center}#me label{display:none}.sv #me{grid-template-columns:minmax(0,1fr) auto auto}#me .sand{padding:0 16px}#me p{grid-column:1/-1}
+#app{display:block}#side{position:static;height:auto;padding:10px 14px;gap:8px 12px;flex-flow:row wrap;align-items:center;border:0;border-bottom:1px solid var(--line);overflow:visible}.brand{flex:1}#me{margin:0;flex:1 0 100%;grid-template-columns:minmax(0,1fr) auto;align-items:center}#me label{display:none}.sv #me{grid-template-columns:minmax(0,1fr) auto auto}#me .sand{padding:0 10px;font-size:14px}.sv #mename{padding:7px 10px;font-size:13.5px}#me p{grid-column:1/-1}
 #nav{position:fixed;z-index:5;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:4px 6px calc(4px + env(safe-area-inset-bottom,0px));gap:2px}#nav a{flex:1;flex-direction:column;justify-content:center;gap:2px;padding:5px 2px;font-size:13px}#nav a[aria-current]{background:none}#nav i{position:absolute;top:0;left:calc(50% + 6px);margin:0;padding:0 6px;line-height:18px}
-#top{padding:6px 14px 0}#main{padding:12px 14px 96px;gap:14px}#note{padding:8px 14px}.two{grid-template-columns:minmax(0,1fr)}}
+#top{padding:6px 14px 0}.sv #top{position:absolute;top:14px;right:14px;padding:0}#main{padding:12px 14px 96px;gap:14px}#note{padding:8px 14px}.two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.skpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.skpi strong{font-size:28px}.skpi .k6{grid-column:1/-1}.fs{grid-template-columns:minmax(0,1fr)}.stack{background:none}#main>table.stack{border:0;box-shadow:none;background:none}.stack thead{display:none}.stack tr{display:grid;padding:10px 12px;background:#fff;border:1px solid var(--line);border-top:3px solid var(--act);border-radius:10px;margin-bottom:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start!important}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--soft);font-size:13.5px}.stack td:empty{display:none}.runs table{min-width:0}.runs tr.fy{border:0;padding:0}.runs tr.fy td{padding:8px!important;text-align:center!important}.runs tr.fy td::before{display:none}.runs tfoot tr{display:none}.tabs{width:100%}.tabs button{flex:1;padding:0 8px}
 .price{grid-template-columns:40px minmax(0,1fr) auto}.price .bar{grid-column:1/-1;grid-row:2}.grid .name{min-width:150px;max-width:42vw;position:sticky;left:0}.item{grid-template-columns:minmax(0,1fr)}.word{font-size:38px}}
 </style>
@@ -117,6 +121,7 @@ dialog form{display:grid;gap:16px;padding:20px 22px}dialog .acts{position:sticky
 <div class="f tr"><label for="lu">User ID</label><select id="lu"></select></div>
 <p class="soft sm tr">This sample has no password. Choose any user ID to see that person’s screens.</p>
 <div id="lerr" role="alert"></div><button class="hbtn" id="lbtn">Login</button></form>
+<button type="button" class="btn so" style="justify-self:center" data-act="getapp">Download app</button>
 <p class="soft sm so" style="text-align:center">User IDs are given by the administrator. If you forget your password, ask the administrator for a new one.</p>
 <p class="soft sm tr" style="text-align:center">Trial version for PUVVNL users. Tenders with SAMPLE in the number are made up.</p>
 </div></div>
@@ -124,6 +129,7 @@ dialog form{display:grid;gap:16px;padding:20px 22px}dialog .acts{position:sticky
 <aside id="side"><a class="brand" href="#home"><i data-face></i><span style="color:inherit"><b>Tender Babu</b><span lang="hi">टेंडर बाबू</span></span></a><nav id="nav" aria-label="Main"></nav>
 <div id="me"><label for="who" class="tr">Working as</label><select id="who" class="tr"></select><div id="mename" class="so"></div><button class="sand so" type="button" data-act="mypw">Change password</button><button class="sand" type="button" data-act="logout">Logout</button><p class="tr">Trial version. Tenders with SAMPLE in the number are made up.</p></div></aside>
 <div>
+<header id="top"><button type="button" class="circ so" data-act="getapp" title="Download app" aria-label="Download app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button><button type="button" class="circ" id="rf" data-act="refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-.7 4.500M20 4v7h-7"/></svg></button></header>
 <div id="note" role="status"></div>
 <main id="main"></main>
 </div></div>
@@ -137,5 +143,6 @@ dialog form{display:grid;gap:16px;padding:20px 22px}dialog .acts{position:sticky
 <script src="logic.js"></script>
 <script src="scene.js"></script>
 <script src="app.js"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });</script>
 </body>
 </html>

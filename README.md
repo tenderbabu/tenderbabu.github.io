@@ -6,7 +6,7 @@ You need a GitHub account and a Supabase account. Use a **new** Supabase project
 
 1. Create a new project. Choose the Mumbai region if it is offered. Keep the database password safe.
 2. Open **SQL Editor > New query**. Paste the whole of `supabase/setup.sql` and press **Run**.
-3. Open **Edge Functions > Deploy a new function > Via editor**. Name it exactly `tb-admin`. Remove the example code, paste the whole of `supabase/tb-admin.ts`, and deploy.
+3. Open **Edge Functions > Deploy a new function > Via editor**. Name the function exactly `tb-admin`. Keep the file in the editor named `index.ts`; do not rename it or add another file. Remove the example code, paste the whole of `supabase/functions/tb-admin/index.ts`, and deploy.
 4. In the settings of `tb-admin`, turn **off** the "Verify JWT" option if it is on. The function checks the login itself.
 5. Open **Authentication > Sign In / Providers**. Keep Email on. Turn **off** "Allow new users to sign up".
 6. Open **Authentication > Users > Add user > Create new user**.
@@ -35,7 +35,7 @@ You need a GitHub account and a Supabase account. Use a **new** Supabase project
 
 | Works as | Can do |
 |---|---|
-| Administrator | Create, stop and reset user IDs. Add divisions. Remove records |
+| Administrator | Create, stop and reset user IDs. Add divisions. Remove records. All tender cell work, except approvals |
 | Tender cell | Add tenders, conditions, bidders, prices, award and agreement. Upload previous tenders |
 | Evaluation committee | Approve or send back technical and financial results |
 | Division | See only its own tenders. Enter bills, period, JE and previous tenders |
@@ -49,6 +49,7 @@ The database checks these rules on every save, not only the screen.
 |---|---|
 | Supabase is not connected yet | Fill in `config.js` |
 | The database is not set up | Run `setup.sql` again |
+| Entrypoint path does not exist | The file in the function editor must be named `index.ts` |
 | User IDs cannot be created yet | Check that the function is named `tb-admin`, is deployed, and has Verify JWT off |
 | Your user ID is not active | The administrator should set the user to Active |
 | User ID or password is wrong | Administrator: Users > Edit > Set new password |
