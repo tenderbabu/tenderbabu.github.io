@@ -31,11 +31,11 @@ async function put(key, id, fn) {
 }
 const log = (o, what) => { (o.log ||= []).push({ at: new Date().toISOString(), by: `${S.me.name}, ${S.me.desig}`, what }); if (o.log.length > 300) o.log.shift(); };
 const T = (id, what, fn) => put('tenders', id, t => { fn(t); log(t, what); });
-const say = m => { if (S.nt) { m += '. ' + S.nt; S.nt = ''; } $('#toast').textContent = m; clearTimeout(say.t); say.t = setTimeout(() => $('#toast').textContent = '', 4200); };
+const say = m => { if (cut.a && !m.endsWith('…')) { m += `. PDF made smaller: ${mb(cut.a)} to ${mb(cut.b)}`; cut.a = cut.b = 0; } if (S.nt) { m += '. ' + S.nt; S.nt = ''; } $('#toast').textContent = m; clearTimeout(say.t); say.t = setTimeout(() => $('#toast').textContent = '', 4200); };
 
 // Where a paper is kept in the office Google Drive, so that people can also find it there.
-const place = (kind, t, x = {}) => { const d = (t?.divs || []).map(divName).join(', ') || 'Not given', at = x.date || t?.agr?.date || t?.published || today(), no = x.no || (kind === 'Agreements' ? t?.agr?.no : '') || t?.no || ''; return { pre: kind === 'Agreements' || kind === 'Bills' ? no.replace(/\s*\(.*/, '') : '', path: kind === 'Bidder papers' ? [kind, L.fy(at), no || 'Tender', x.firm].filter(Boolean) : [kind, d, L.fy(at)], agr: kind === 'Agreements' }; };
-// A scanned agreement is made smaller by saving its page pictures again at a lower quality. Typed text is not touched, and a digitally signed file is never changed.
+const place = (kind, t, x = {}) => { const d = (t?.divs || []).map(divName).join(', ') || 'Not given', at = x.date || t?.agr?.date || t?.published || today(), no = x.no || (kind === 'Agreements' ? t?.agr?.no : '') || t?.no || ''; return { pre: kind === 'Agreements' || kind === 'Bills' ? no.replace(/\s*\(.*/, '') : '', path: kind === 'Bidder papers' ? [kind, L.fy(at), no || 'Tender', x.firm].filter(Boolean) : [kind, d, L.fy(at)] }; };
+// A scanned PDF is made smaller by saving its page pictures again, at most 2200 dots on the long side, at a lower quality. Typed text is not touched, and a digitally signed file is never changed.
 async function shrink(f) {
   if (!/\.pdf$/i.test(f.name) || f.size < 400000) return f;
   try {
@@ -46,18 +46,21 @@ async function shrink(f) {
       if (!(o instanceof P.PDFRawStream) || String(o.dict.get(N('Subtype'))) !== '/Image' || !/^\[?\s*\/DCTDecode\s*\]?$/.test(String(o.dict.get(N('Filter')))) || o.contents.length < 60000 || o.dict.get(N('Decode')) || o.dict.get(N('Mask')) || o.dict.get(N('SMask')) || o.dict.get(N('DecodeParms'))) continue;
       const cs = d.context.lookup(o.dict.get(N('ColorSpace'))), icc = cs instanceof P.PDFArray ? cs.lookup(1) : null; if (!/^\/Device(RGB|Gray)$/.test(String(cs)) && !(icc?.dict && /^[13]$/.test(String(icc.dict.get(N('N')))))) continue;
       const im = await createImageBitmap(new Blob([o.contents], { type: 'image/jpeg' })), c = document.createElement('canvas'); if (im.width !== Number(String(d.context.lookup(o.dict.get(N('Width'))))) || im.height !== Number(String(d.context.lookup(o.dict.get(N('Height')))))) { im.close(); continue; }
-      c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0); im.close();
+      const k = Math.min(1, 2200 / Math.max(im.width, im.height)), g = (c.width = Math.round(im.width * k), c.height = Math.round(im.height * k), c.getContext('2d')); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); im.close(); const w = c.width, h = c.height;
       const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .55)); c.width = c.height = 0; if (!b || b.size > o.contents.length * .85) continue;
-      const dict = o.dict.clone(d.context); dict.set(N('ColorSpace'), N('DeviceRGB')); dict.set(N('Length'), P.PDFNumber.of(b.size)); d.context.assign(ref, P.PDFRawStream.of(dict, new Uint8Array(await b.arrayBuffer()))); done++;
+      const dict = o.dict.clone(d.context); dict.set(N('ColorSpace'), N('DeviceRGB')); dict.set(N('Width'), P.PDFNumber.of(w)); dict.set(N('Height'), P.PDFNumber.of(h)); dict.set(N('Length'), P.PDFNumber.of(b.size)); d.context.assign(ref, P.PDFRawStream.of(dict, new Uint8Array(await b.arrayBuffer()))); done++;
     }
     if (!done) return f;
     const out = await d.save(); return out.length < f.size * .85 && (await P.PDFDocument.load(out)).getPageCount() === d.getPageCount() ? new File([out], f.name, { type: 'application/pdf' }) : f;
   } catch (e) { console.warn('kept as it is', e); return f; }
 }
+// Shrinks before upload, and tells how much was saved with the next message.
+const cut = { a: 0, b: 0 };
+const small = async f => { if (/\.pdf$/i.test(f.name) && f.size >= 400000) say('Making the PDF smaller…'); const o = await shrink(f); if (o !== f) { cut.a += f.size; cut.b += o.size; } return o; };
 async function upload(input, at) {
   const out = [];
   for (let f of input?.files || []) {
-    if (assets) { if (at?.agr) f = await shrink(f); const a = await assets.upload(f, at); out.push({ id: a.id, name: f.name, size: f.size }); }
+    if (assets) { f = await small(f); const a = await assets.upload(f, at); out.push({ id: a.id, name: f.name, size: f.size }); }
     else out.push({ name: f.name });
   }
   return out;
@@ -474,7 +477,7 @@ function open(name, a = {}, vals) {
   form = { name, a, f }; $('#dlg').classList.toggle('wide', !!f.wide);
   $('#dlg').innerHTML = `<form novalidate><h2 id="dt">${f.title}</h2>${f.note ? `<p class="soft">${f.note}</p>` : ''}${f.body || ''}${SV && f.ask ? '<div class="f" id="pwb"><label for="pwc">Your login password</label><input id="pwc" type="password" autocomplete="current-password"><small>Asked so that nobody else can do this from your open login.</small></div>' : ''}<div id="err" role="alert"></div><div class="acts">${f.extra || ''}<button type="button" class="btn" data-act="${f.must ? 'logout' : 'shut'}">${f.must ? 'Logout' : f.ok ? 'Cancel' : 'Close'}</button>${f.ok ? `<button class="btn ${f.danger ? 'd' : 'p'}" id="go">${f.ok}</button>` : ''}</div></form>`;
   if (vals) for (const [k, v] of vals) { const e = document.getElementById(k); if (e && e.type !== 'file' && k !== 'pwc') typeof v === 'boolean' ? e.checked = v : e.value = v; }
-  if (!$('#dlg').open) $('#dlg').showModal();
+  if (!$('#dlg').open) $('#dlg').showModal(); $('#dlg').scrollTop = 0;
   f.live?.(); askPw();
 }
 // Delete, remove, disconnect and similar steps need the user's own login password again. Some forms need it only for certain choices.
@@ -522,7 +525,7 @@ async function readDoc(f, tell = () => { }, maxOcr = 12) {
   d.destroy(); return o;
 }
 const stored = async f => new File([SV ? await SV.blob(f.id) : await (await fetch('/_blob/' + encodeURIComponent(f.id))).blob()], f.name);
-const upOne = async (f, at) => assets ? { id: (await assets.upload(f, at)).id, name: f.name, size: f.size } : { name: f.name };
+const upOne = async (f, at) => { if (!assets) return { name: f.name }; f = await small(f); return { id: (await assets.upload(f, at)).id, name: f.name, size: f.size }; };
 // Reads tender papers and returns fields and conditions together, whichever file they are in.
 async function readTender(list, tell) {
   const pages = []; let unread = 0;
@@ -838,6 +841,10 @@ $('#vw').addEventListener('close', () => { if ($('#vw').open) return; viewer.job
 /* ---------- events ---------- */
 const trail = [location.hash || '#home'];
 let ask = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; });
+// Zoom of the pages and boxes. The menu and top bar stay the same size. Each computer or phone remembers its own.
+const ZS = [.6, .7, .8, .9, 1, 1.1, 1.25, 1.4, 1.6]; let zoomAt = 1;
+const setZoom = z => { zoomAt = ZS.includes(z) ? z : 1; document.documentElement.style.setProperty('--z', zoomAt); $('#zp').textContent = Math.round(zoomAt * 100) + '%'; $('#zo').disabled = zoomAt === ZS[0]; $('#zi').disabled = zoomAt === ZS.at(-1); LS.set('tb-zoom', zoomAt); };
+setZoom(Number(LS.get('tb-zoom')) || 1);
 const DO = {
   back() { trail.pop(); location.hash = trail.pop() || '#home'; },
   vshut() { $('#vw').close(); },
@@ -847,6 +854,7 @@ const DO = {
   async drvfind() { try { const has = (await SV.usage()).ids; S.sup = inSup().filter(f => has.has(f.id)); open('drvmove'); } catch (e) { say(e.user ? e.message : 'The papers could not be listed. Try again.'); } },
   async drvcheck() { say('Checking Google Drive…'); try { const r = await SV.gd({ action: 'check' }); await SV.load(); render(); say(r.daily ? 'Google Drive is working' : 'Drive works, but the daily check is off. Run start in the script.'); } catch (e) { say(e.user ? e.message : 'Google Drive could not be checked. Try again.'); } },
   async space() { say('Checking the space used…'); try { S.use = await SV.usage(); render(); say('Space checked'); } catch (e) { say(e.user ? e.message : 'Space could not be checked. Try again.'); } },
+  zoom({ k }) { const i = ZS.indexOf(zoomAt); setZoom(k === '0' ? 1 : ZS[Math.min(ZS.length - 1, Math.max(0, i + (k === 'in' ? 1 : -1)))]); },
   async refresh() { const b = $('#rf'); b.classList.add('spin'); try { if (SV) await SV.load(); render(); say('Up to date'); } catch (e) { say(e.user ? e.message : 'Could not refresh. Check your connection.'); } b.classList.remove('spin'); },
   async install() { if (!ask) return; const a = ask; ask = null; shut(); a.prompt(); },
   async dlfile({ id, n }) {
