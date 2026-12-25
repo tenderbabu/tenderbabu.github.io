@@ -98,6 +98,17 @@ const L = {
     }
     return out;
   },
+  // Workshops named in a work title, such as "at New Shade No 2 Mau Workshop Mau" or "at Azamgarh, Mau & Ballia Workshop".
+  shops(w) {
+    const t = L.clean(w), out = new Set(), no = /^(repairing|other|and|or|electricity|different|the|division|transformer|under|center|centre|store|from|at|shade|no|\d+)$/i;
+    const add = x => { if (x && !no.test(x)) out.add(x[0].toUpperCase() + x.slice(1).toLowerCase()); };
+    for (const m of t.matchAll(/((?:[A-Za-z]+, ?)*[A-Za-z]+ ?& ?)?([A-Za-z]+) workshop(?! (?:cent|division))/gi)) { (m[1] || '').split(/[,&]/).forEach(x => add(x.trim())); add(m[2]); }
+    for (const m of t.matchAll(/workshop cent(?:er|re) area ([A-Za-z]+)/gi)) add(m[1]);
+    return [...out];
+  },
+  firm: n => L.clean(n).replace(/^m\/s\.?\s*/i, '').replace(/\.$/, '').toLowerCase(),
+  BANDS: [['0', 'Not started (0%)'], ['a', '1% to 25%'], ['b', '26% to 50%'], ['c', '51% to 75%'], ['d', '76% to 99%'], ['e', 'Complete (100%)']],
+  band: p => p <= 0 ? '0' : p >= 99.995 ? 'e' : p <= 25 ? 'a' : p <= 50 ? 'b' : p <= 75 ? 'c' : 'd',
   fy: d => { const [y, m] = d.split('-').map(Number), a = m >= 4 ? y : y - 1; return `${a}-${String(a + 1).slice(2)}`; },
   used: (bills, tid, div, except) => bills.filter(b => b.tid === tid && (!div || b.div === div) && b.status !== 'Returned' && b.id !== except).reduce((s, b) => s + b.value, 0),
 };
